@@ -208,7 +208,7 @@ class TestHappyPath:
         content = path.read_text(encoding="utf-8")
         assert "March 2026"          in content
         assert "Valencia Operations" in content
-        assert "claude-sonnet-4-6"   in content
+        assert "claude-sonnet-5-5"   in content
 
     def test_audit_log_created(self, sample_csv, loaded_pipeline, tmp_dirs, mock_commentary):
         out_dir, audit_log = tmp_dirs
@@ -783,13 +783,14 @@ class TestKeylessExample:
 class TestCostEstimate:
 
     def test_estimate_cost_march_run(self):
-        c = estimate_cost(955, 1073)
+        # The March run was written by claude-sonnet-4-6: its own rates (Step 9a)
+        c = estimate_cost(955, 1073, model="claude-sonnet-4-6")
         assert c["usd"] == pytest.approx(0.019, abs=0.001)
         assert c["eur"] == pytest.approx(0.0176, abs=0.001)
         assert c["tokens_total"] == 2028
 
     def test_format_cost_march_reads_about_two_cents(self):
-        line = format_cost(955, 1073)
+        line = format_cost(955, 1073, model="claude-sonnet-4-6")
         assert "about EUR 0.02" in line
         assert "2,028 tokens (955 in + 1,073 out)" in line
         assert "billed by Anthropic" in line
@@ -1024,7 +1025,20 @@ from streamlit_app.lib.errors import (
 )
 
 APP_HOME = Path(__file__).resolve().parent.parent / "streamlit_app" / "Home.py"
-TEST_KEY = "sk-ant-api03-" + "x" * 90       # a stand-in, never a real key
+# The stand-in key (Step 9): never a key's own prefix. The key gate's format
+# check takes it for the tests in this file (_stand_in_key_accepted below);
+# test_step9.py tests the real check.
+TEST_KEY = "stand-in"
+
+
+@pytest.fixture(autouse=True)
+def _stand_in_key_accepted(monkeypatch):
+    """The key gate takes a key that starts with the stand-in text as
+    complete, and judges every other key by its real check."""
+    from streamlit_app.lib import claude_client, key_gate
+    real = claude_client.looks_like_anthropic_key
+    monkeypatch.setattr(key_gate, "looks_like_anthropic_key", lambda key: (
+        (key or "").strip().startswith(TEST_KEY) or real(key)))
 
 # Every kind of failed model call, as (HTTP status or None for no connection, code).
 FAILURE_CASES = [
@@ -1088,7 +1102,7 @@ class TestModelFailures:
     def test_item17_no_misleading_wording(self):
         for code in ("bad_request", "model_not_found"):
             assert "usually temporary" not in model_failure_message(code)
-        assert "claude-sonnet-4-6" in model_failure_message("model_not_found")
+        assert "claude-sonnet-5-5" in model_failure_message("model_not_found")
         generic = friendly_message(ValueError("boom"))
         assert generic == "Something went wrong running that request. Please try again."
         no_key = friendly_message(NoKeyError("No API key provided."))
@@ -1323,7 +1337,7 @@ class TestUx:
 
     def test_ux1_short_key_warning_is_inside_the_gate(self):
         at = AppTest.from_file(str(APP_HOME), default_timeout=120).run()
-        at.sidebar.text_input(key="byo_api_key").input("sk-ant-short").run()
+        at.sidebar.text_input(key="byo_api_key").input("short").run()
         assert len(_gate(at).warning) == 1
         assert [c.value for c in at.sidebar.caption][-1] == LIVE_OFF
 
@@ -1588,8 +1602,15 @@ from src.signoff import (
 )
 
 _SENTENCE = ("Signing says you have read the result against the figures above. The "
-             "figures come from Python. This version does not check the numbers in "
-             "the model's wording.")
+             "figures come from Python. The figure check flags numbers and direction "
+             "words in the model's wording that the figures do not support; it never "
+             "blocks, and signing acknowledges every flag listed below.")
+
+
+def _box(at):
+    """The figure check's box for the live result (Step 9b), as the section shows it."""
+    from streamlit_app.lib.figure_box import figure_box_html
+    return figure_box_html(at.session_state["vc_result"]["figure_flags"])
 _DRAFT_CHIP = '<span class="sc-status draft">DRAFT</span>'
 _FINAL_CHIP = '<span class="sc-status final">FINAL</span>'
 _REVIEW_WARNING = "Human review required before this commentary is used."
@@ -1619,7 +1640,7 @@ def stand_in_model():
     example's saved commentary and token counts, whatever the period."""
     example = load_example()
     reply = SimpleNamespace(
-        content=[SimpleNamespace(text=example["commentary"])],
+        content=[SimpleNamespace(type="text", text=example["commentary"])],
         usage=SimpleNamespace(input_tokens=example["input_tokens"],
                               output_tokens=example["output_tokens"]),
         stop_reason="end_turn")
@@ -1731,7 +1752,7 @@ class TestStep5bSignOff:
             "#### 12-month trend", "#### Commentary", "#### Sign-off"]
         section = _signoff_section(at)
         assert section == ["#### Sign-off", _SENTENCE, _DRAFT_CHIP,
-                           "Outstanding before you sign:", section[4]]
+                           "Outstanding before you sign:", section[4], _box(at)]
         assert _numbered(section[4]) == result["flags"] == _MARCH_FLAGS
         assert [(t.label, t.help) for t in live.text_input
                 if t.key in ("vc_reviewer", "vc_sign")] == [
@@ -1872,7 +1893,7 @@ class TestStep5bSignOff:
         # The key is not an input of the result: a new key on its own neither
         # makes it stale nor undoes a sign-off. Only a new Generate does.
         at = generated
-        other_key = "sk-ant-api03-" + "y" * 90
+        other_key = TEST_KEY + "-2"
         at.sidebar.text_input(key="byo_api_key").input(other_key).run()
         (button,) = _signoff_buttons(at)
         assert not button.disabled and _signoff_section(at)[2] == _DRAFT_CHIP
@@ -1888,7 +1909,7 @@ class TestStep5bSignOff:
         at.selectbox(key="vc_period").set_value("January 2026").run()
         _click_generate(at)
         assert _signoff_section(at) == [
-            "#### Sign-off", _SENTENCE, _DRAFT_CHIP, "Nothing is outstanding."]
+            "#### Sign-off", _SENTENCE, _DRAFT_CHIP, "Nothing is outstanding.", _box(at)]
         _sign(at)
         assert at.session_state["vc_audit"][0]["acknowledged_at_sign_off"] == []
         audit = _session_audit(at)
@@ -1920,8 +1941,16 @@ class TestStep5bSignOff:
         ex = load_example()
         args = (ex["commentary"], ex["df"], ex["flags"], ex["input_tokens"],
                 ex["output_tokens"], ex["period"], ex["entity"], ex["generated_at"])
+        # Step 9: the page also passes the model that wrote the example, the
+        # figure check's flags on it and the input file's hash
+        from src import figures
+        from src.step3_output_writer import run_input_files
         kwargs = dict(policy_note_text=policy_note(ex["policy"]),
-                      df_12mo=load_pnl(DOCS_DIR.parent / "data" / "sample_pnl.csv"))
+                      df_12mo=load_pnl(DOCS_DIR.parent / "data" / "sample_pnl.csv"),
+                      model=ex["model"],
+                      figure_flags=figures.check(ex["commentary"],
+                                                 figures.example_figures(ex)),
+                      input_files=run_input_files())
         assert shown == _pdf_text(build_pdf_bytes(*args, **kwargs))
         assert "DRAFT:" not in shown and "FINAL:" not in shown
         # The status line is the only thing the keyword adds, under the cover.
@@ -2169,8 +2198,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 NO_KEY_MESSAGE = ("No Anthropic client available. On the CLI, set ANTHROPIC_API_KEY "
                   "in your .env; on the web, paste your API key first.")
-REJECTED_KEY_MESSAGE = ("Authentication failed. Check that your ANTHROPIC_API_KEY "
-                        "is set correctly in your .env file and starts with sk-ant-.")
+REJECTED_KEY_MESSAGE = model_failure_message("key_rejected")
 REJECTED_KEY_BODY = json.dumps({"type": "error", "error": {
     "type": "authentication_error", "message": "invalid x-api-key"}}).encode("utf-8")
 
@@ -2214,9 +2242,10 @@ def _output_files():
 
 
 def _run_main(api_key, base_url):
-    """python main.py from the project root, with both key variables set."""
-    env = dict(os.environ, ANTHROPIC_API_KEY=api_key, ANTHROPIC_BASE_URL=base_url,
-               PYTHONIOENCODING="utf-8")
+    """python main.py from the project root, with both key variables set. The
+    environment is tests/conftest.py's subprocess_env (Step 9d)."""
+    from tests import conftest
+    env = conftest.subprocess_env(ANTHROPIC_API_KEY=api_key, ANTHROPIC_BASE_URL=base_url)
     return subprocess.run([sys.executable, "main.py"], cwd=PROJECT_ROOT, env=env,
                           capture_output=True, encoding="utf-8", errors="replace",
                           timeout=300)
