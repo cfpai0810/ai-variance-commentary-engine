@@ -58,5 +58,6 @@ def load_example():
         "output_tokens": audit["output_tokens"],
         "stop_reason": audit["stop_reason"],
         "generated_at": audit["run_id"],
+        "model": audit["model"],        # the model that wrote it (Step 9a)
         "requires_review": audit["requires_review"],
     }

@@ -3,8 +3,9 @@
 # =============================================================================
 # Responsibilities:
 #   - Build the system prompt and user prompt for every run
-#   - Call the Claude API and return the response with token counts
-#   - Handle all API error types with clear human-readable messages
+#   - Call the model through src/model_call.py, the one place that calls it,
+#     and return its result with token counts (Step 9a)
+#   - Turn a failed call into its code's one plain line
 #
 # This layer knows about: Claude API, prompts, pandas DataFrames
 # This layer does NOT know about: file paths, output files, audit logs
@@ -16,12 +17,14 @@ import pandas as pd
 from config import (
     ANTHROPIC_API_KEY,
     MODEL,
-    MAX_TOKENS,
+    EFFORT,
     DEFAULT_PERIOD,
     DEFAULT_ENTITY,
     CURRENCY_CODE,
     CURRENCY_SYMBOL,
 )
+from src.model_call import call_model, text_of
+from streamlit_app.lib.cost import estimate_cost
 
 # ── Client seam ───────────────────────────────────────────────────────────────
 # The CLI builds one client from the env key at import and reuses it. The web
@@ -194,18 +197,17 @@ def build_prompt(df, flags, period, entity):
 # =============================================================================
 def call_claude(system_prompt, user_prompt, client=None):
     """
-    Send the system and user prompts to Claude and return the response.
+    Send the system and user prompts to the model and return its result.
 
     Finance context: This is the equivalent of handing the formatted
     brief to an analyst and receiving the commentary back. We capture
     everything needed for the audit log: tokens and stop reason.
 
-    Error handling covers every failure mode with clear messages:
-    - AuthenticationError: API key wrong or missing - check .env
-    - RateLimitError: too many requests - wait and retry
-    - APIStatusError 5xx: server error - SDK retries 2x automatically
-    - APIConnectionError: no internet connection
-    - max_tokens stop_reason: response truncated - output may be incomplete
+    Step 9a: the call goes through src/model_call.py, the one place that
+    calls the model. A reply is read by its stop reason first: a refusal, a
+    reply cut off at the token limit, or a reply with no text comes to a
+    failure code, as does any API failure (a rejected key, a rate limit, a
+    busy service, a dropped connection). None of them shows any model text.
 
     Args:
         system_prompt: fixed contract prompt from build_prompt()
@@ -215,11 +217,13 @@ def call_claude(system_prompt, user_prompt, client=None):
                        from the env key (CLI).
 
     Returns:
-        (response_text, input_tokens, output_tokens, stop_reason)
-        - always a tuple of (str, int, int, str), never None
+        the CallResult (src/model_call.py): the text, the token counts, the
+        stop reason and the model that served it
 
     Raises:
-        RuntimeError with clear human-readable message on any failure
+        RuntimeError when no client is available, and ModelCallFailed (a
+        RuntimeError) with the failure code's one plain line when the call
+        comes to a failure code
     """
     # Per-session client if passed (web); otherwise the module client (CLI).
     client = client or globals().get("client")
@@ -229,81 +233,29 @@ def call_claude(system_prompt, user_prompt, client=None):
             "in your .env; on the web, paste your API key first."
         )
 
-    print("\n[..] Calling Claude API ({})...".format(MODEL))
+    print("\n[..] Calling Claude API ({}, effort {})...".format(MODEL, EFFORT))
 
-    try:
-        response = client.messages.create(
-            model=MODEL,
-            max_tokens=MAX_TOKENS,
-            system=system_prompt,
-            messages=[
-                {"role": "user", "content": user_prompt}
-            ]
-        )
-
-    # Each wrap keeps the SDK error as its cause (from exc), so the web's
-    # friendly_message can still tell a rejected key from a busy service.
-    except anthropic.AuthenticationError as exc:
-        raise RuntimeError(
-            "Authentication failed. Check that your ANTHROPIC_API_KEY "
-            "is set correctly in your .env file and starts with sk-ant-."
-        ) from exc
-
-    except anthropic.RateLimitError as exc:
-        raise RuntimeError(
-            "Rate limit reached. Wait 60 seconds then run the script again. "
-            "If this happens repeatedly, check your Anthropic usage dashboard."
-        ) from exc
-
-    except anthropic.APIStatusError as e:
-        raise RuntimeError(
-            "Anthropic API error after retries: {} - {}\n"
-            "If this persists, report the error to Anthropic support.".format(
-                e.status_code, e.message
-            )
-        ) from e
-
-    except anthropic.APIConnectionError as exc:
-        raise RuntimeError(
-            "Could not connect to Anthropic API. "
-            "Check your internet connection and try again."
-        ) from exc
-
-    # Guard against empty response content
-    if not response.content:
-        raise RuntimeError(
-            "Claude returned an empty response with no content. "
-            "Check your prompt and try again."
-        )
-
-    # Extract response values
-    response_text = response.content[0].text
-    input_tokens  = response.usage.input_tokens
-    output_tokens = response.usage.output_tokens
-    stop_reason   = response.stop_reason
-
-    # Warn if response was truncated - output may be incomplete
-    if stop_reason == "max_tokens":
-        print(
-            "[WARN] Response truncated at {} tokens. "
-            "Consider increasing MAX_TOKENS in config.py.".format(MAX_TOKENS)
-        )
+    result = call_model(client, system=system_prompt, user=user_prompt)
+    text_of(result)             # the text, or ModelCallFailed with the code
 
     # Warn if output token count is suspiciously low - commentary may be incomplete
     # A full variance commentary for 7 rows should produce at least 200 tokens
-    if output_tokens < 200 and stop_reason != "max_tokens":
+    if result.output_tokens < 200:
         print(
             "[WARN] Output token count unusually low ({} tokens). "
-            "The commentary may be incomplete. Review before use.".format(output_tokens)
+            "The commentary may be incomplete. Review before use.".format(
+                result.output_tokens)
         )
 
-    # Print summary - always runs regardless of stop_reason
-    approx_cost = (input_tokens * 0.000003) + (output_tokens * 0.000015)
+    # Costed at the rates of the model that served the call (config.py)
+    approx_cost = estimate_cost(result.input_tokens, result.output_tokens,
+                                model=result.costed_model)["usd"]
 
     print("[OK] Claude responded")
-    print("     Stop reason:   {}".format(stop_reason))
-    print("     Input tokens:  {:,}".format(input_tokens))
-    print("     Output tokens: {:,}".format(output_tokens))
-    print("     Approx cost:   €{:.4f}".format(approx_cost))
+    print("     Model:         {}".format(result.costed_model))
+    print("     Stop reason:   {}".format(result.stop_reason))
+    print("     Input tokens:  {:,}".format(result.input_tokens))
+    print("     Output tokens: {:,}".format(result.output_tokens))
+    print("     Approx cost:   USD {:.4f}".format(approx_cost))
 
-    return response_text, input_tokens, output_tokens, stop_reason
+    return result
