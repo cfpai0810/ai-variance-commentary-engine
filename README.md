@@ -50,6 +50,9 @@ On the live demo the PDF also carries a status line under the cover:
 word SIGN in the page's Sign-off section, then "FINAL: signed off by",
 the name and the time (UTC). The flags are listed there as outstanding
 and recorded as acknowledged at sign-off; they do not block it. The
+sign-off record also keeps every figure check flag acknowledged
+(`acknowledged_flags`), the run's `input_files` and `signed_text_sha256`,
+the SHA-256 of the exact commentary signed. The
 sign-off is kept for the session only, and the name is not verified.
 The PDF that `python main.py` writes, and the worked example's, have no
 status line.
@@ -71,7 +74,7 @@ pip install -r requirements.txt
 Add your Anthropic API key to a `.env` file:
 
 ```
-ANTHROPIC_API_KEY=sk-ant-your-key-here
+ANTHROPIC_API_KEY=your-key-here
 ```
 
 Run:
@@ -99,6 +102,11 @@ src/
   step2_ai_engine.py          Build prompts, call Claude API
   step3_output_writer.py      Write text file, PDF report, and audit log
   signoff.py                  The sign-off rule: a named reviewer types SIGN (DRAFT or FINAL)
+  model_call.py               The one function that calls the model
+  checks.py                   The figure check, P7's, byte for byte
+  figures.py                  The figures a commentary is checked against
+  hashing.py                  The one hash of an input file, P7's, byte for byte
+  lineage.py                  The input files a run read, and the text signed
 
 data/
   sample_pnl.csv              Synthetic 12-month test data
@@ -109,8 +117,14 @@ docs/
 
 output/                       Generated files (gitignored)
 tests/
-  test_pipeline.py            179 tests, no API calls
-  test_signoff.py             9 tests: the sign-off rule
+  conftest.py                 The network guard and the generated test count
+  test_pipeline.py            The pipeline, the pages and the review fixes
+  test_signoff.py             The sign-off rule
+  test_checks.py              The figure check (P7's tests, byte for byte)
+  test_hashing.py             The file hash (P7's tests, byte for byte)
+  test_step9.py               The model, the figure check and the hashes
+  test_guard.py               The network guard
+  test_counts.py              The generated test count
 ```
 
 ---
@@ -118,8 +132,9 @@ tests/
 ## Architecture
 
 **Core design rule:** Python produces every reported figure; the model
-writes the wording around it; this version does not check the numbers
-in that wording, so read the table for figures. Each figure in the
+writes the wording around it; the figure check reads the numbers and
+direction words in that wording against Python's figures and flags what
+they do not support. Each figure in the
 table is traceable to a specific calculation, not to the language model.
 
 ```
@@ -172,6 +187,48 @@ to show direction at a glance:
 | Cost line, actual above budget | Red dot | Overspend against plan |
 | Cost line, actual below budget | Green dot | Underspend - saving |
 | Any flagged row | Amber triangle | Data quality issue - see flags section |
+
+---
+
+## The model and the figure check
+
+**The model.** The app calls `claude-sonnet-5-5`, effort medium, through one
+function, `src/model_call.py`, which makes every model call, on the command
+line and on the web page alike. A reply is read by its stop reason first: a
+refusal, a reply cut off at the token limit, or a reply with no text shows one
+plain line and none of its text, and nothing is written. The cost estimate
+uses the rates of the model that served the run, read from Anthropic's pricing
+page on 6 December 2026: `claude-sonnet-5-5` at USD 2 per million input tokens
+and USD 10 per million output tokens. The worked example was written by
+`claude-sonnet-4-6` and is costed at that model's rates, USD 3 and USD 15, so
+its cost line reads as before.
+
+**The figure check.** Every commentary, live or the worked example, passes
+through the figure check before it is shown. It is P7's check, byte for byte
+(`src/checks.py`). It reads every number written in digits, with its units and
+sign, and the direction words (above, below, favourable, adverse, offset and
+their kin), and compares them with the figures Python computed for the period
+(`src/figures.py`): each line's actual and budget, its variance against budget
+and against last year, and its review threshold. It flags for the reviewer and
+never blocks: the text is never changed. The flags appear under the commentary
+in a box headed "Figures and words to check", after the commentary on the
+command line and in its text file, in a section of a new PDF, in the audit
+line as `figure_check` with `checks_sha256`, and in the sign-off record as
+`acknowledged_flags`. The committed sample output, audit line and PDF are
+records and stay as they were.
+
+Its limits, each in one sentence:
+
+- Numbers spelt out in words are not read.
+- A number binds to the nearest figure name in its clause: the worked
+  example's "EUR 15,000" is Marketing's overspend, but its clause names
+  revenue after it, so it is flagged.
+- Offset words need a favourable and an adverse movement.
+
+The worked example's "favourable" is flagged too: HR's headcount cost is below
+budget, which is favourable, but its clause names the prior year, against
+which the cost rose, and the check reads the word against the comparator its
+clause names.
 
 ---
 
@@ -303,16 +360,37 @@ The `input_hash` field (SHA256 of the scoped input rows for the period)
 proves which exact data produced which output. The same rows always
 produce the same hash, so a record can be checked by hashing the rows again.
 
+A run also hashes its input file from its raw bytes (SHA-256,
+`src/hashing.py`, P7's) and records it as `input_files`
+(`{"data/sample_pnl.csv": "<sha256>"}`), beside `input_hash`, which keeps its
+meaning and its value. A new PDF prints the first 12 characters, and the web
+sign-off record holds the same `input_files` with `signed_text_sha256`, so a
+signed result names the input it came from. A run's record also keeps the
+model that served it, the effort, and the figure check's `figure_check` with
+`checks_sha256`.
+
 ---
 
 ## Test suite
 
-188 tests. No real API calls:
+<!-- test-count: written by tests/conftest.py after a full, passing run, from generated/test_counts.json; never typed -->
+The suite has **513 tests**, counted by its last full, passing run (`generated/test_counts.json`).
+<!-- /test-count -->
+
+The suite blocks every connection that leaves this machine, including during
+imports and fixtures. Connections to localhost are allowed for local stand-in
+servers. No test makes a real API call: a fake client plays the model, with
+every reply kind on both call paths.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest tests -v
+python -m pytest
 ```
+
+A full, passing run writes the count above and `generated/test_counts.json`;
+when tests are added or removed, run `python -m pytest --update-counts` once.
+CI runs the suite on Python 3.13 and 3.14 on every push and pull request,
+installed from the lock files (`.github/workflows/tests.yml`).
 
 The first six test classes follow the standard validation protocol:
 happy path, favourable result, unfavourable result,

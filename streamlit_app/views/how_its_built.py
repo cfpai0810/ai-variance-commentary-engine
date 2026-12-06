@@ -23,6 +23,7 @@ from streamlit_app.lib.theme import header_html, inject_css
 from streamlit_app.lib.governance_flow import governance_flow_html
 from streamlit_app.lib.governance_lifecycle import governance_lifecycle_html
 from streamlit_app.lib.pipeline_flow import pipeline_flow_html
+from config import EFFORT, MODEL, MODEL_RATES_USD_PER_MTOK
 
 st.markdown(inject_css(), unsafe_allow_html=True)
 
@@ -56,8 +57,9 @@ st.write(
     "variance, and checks each line against its review threshold; the model reads "
     "the computed figures and writes the commentary; and Python decides whether "
     "the run needs a human to review it. Python produces every reported figure; "
-    "the model writes the wording around it; this version does not check the "
-    "numbers in that wording, so read the table for figures.")
+    "the model writes the wording around it; the figure check reads the numbers "
+    "and direction words in that wording against those figures and flags what "
+    "they do not support, under a box headed Figures and words to check.")
 
 st.markdown("**Anything the data cannot support is flagged, not explained away.**")
 st.write(
@@ -74,7 +76,10 @@ st.write(
     "threshold policy, and the token usage. The hash is the lineage: it proves "
     "which figures produced this commentary, so a run can always be traced and "
     "reproduced. This is what a finance function needs before it will rely on a "
-    "tool, assisted by AI or not.")
+    "tool, assisted by AI or not. The record also keeps the model that served "
+    "the run, the SHA-256 of the input file and the figure check's flags, and a "
+    "sign-off keeps every flag acknowledged and the SHA-256 of the exact "
+    "commentary signed.")
 
 st.info(
     "In one line: the model reads the figures and writes the commentary; Python "
@@ -119,11 +124,58 @@ st.write(
     "The language model appears in exactly one stage: it is handed the computed "
     "figures and the flags, and asked only to write the commentary. Python "
     "produces every reported figure; the model writes the wording around it; "
-    "this version does not check the numbers in that wording, so read the table "
-    "for figures. Everything numeric, the variances, the flags, the "
+    "the figure check reads the numbers in that wording against Python's "
+    "figures. Everything numeric, the variances, the flags, the "
     "thresholds, the hash, is deterministic Python. This is what makes the "
     "output reproducible and testable, and the model is not asked to "
     "calculate: Python produces every figure in the table.")
+
+st.markdown("**The model and the figure check.**")
+_RATE_IN, _RATE_OUT = MODEL_RATES_USD_PER_MTOK[MODEL]
+st.write(
+    "The commentary comes from {model}, run at effort {effort}, through one "
+    "function that makes every model call. A reply is read by its stop reason "
+    "first: a refusal, a reply cut off at the token limit, or a reply with no "
+    "text shows one plain line and none of its text. A live run is costed at "
+    "the rates of the model that served it: for {model}, USD {rin:g} per "
+    "million input tokens and USD {rout:g} per million output tokens, read "
+    "from Anthropic's pricing page on 6 December 2026. The worked example was "
+    "written by an earlier model and keeps that model's rates.".format(
+        model=MODEL, effort=EFFORT, rin=_RATE_IN, rout=_RATE_OUT))
+st.write(
+    "Every commentary, live or the worked example, passes through the figure "
+    "check before it is shown. It is P7's check, byte for byte. It reads each "
+    "number written in digits, with its units and sign, and the direction "
+    "words (above, below, favourable, adverse, offset and their kin), and "
+    "compares them with the figures Python computed for the period: each "
+    "line's actual and budget, its variance against budget and against last "
+    "year, and its review threshold. It flags for the reviewer and never "
+    "blocks: the text is never changed. The flags show in the Figures and "
+    "words to check box under the commentary, after the commentary on the "
+    "command line and in its text file, in the PDF, in the audit record and "
+    "in the sign-off.")
+st.markdown("Its limits:")
+for _limit in (
+        "Numbers spelt out in words are not read.",
+        'A number binds to the nearest figure name in its clause: the worked '
+        'example\'s "EUR 15,000" is Marketing\'s overspend, but its clause '
+        'names revenue after it, so it is flagged.',
+        "Offset words need a favourable and an adverse movement."):
+    st.markdown("- " + _limit)
+st.write(
+    'The worked example\'s "favourable" is flagged too: HR\'s headcount cost '
+    "is below budget, which is favourable, but its clause names the prior "
+    "year, against which the cost rose, and the check reads the word against "
+    "the comparator its clause names.")
+
+st.markdown("**The input hashes.**")
+st.write(
+    "Every run hashes its input file, data/sample_pnl.csv, from its raw "
+    "bytes (SHA-256). The audit record keeps it in full as input_files, "
+    "beside the older hash of the period's rows, and a new PDF prints its "
+    "first 12 characters. The sign-off record holds the same input hash and "
+    "the SHA-256 of the exact commentary signed, so a signed result names the "
+    "input it came from.")
 
 st.markdown("**One implementation, reused everywhere.**")
 st.write(
@@ -159,7 +211,10 @@ st.write(
     "on the worked example. The web layer reuses the same tested pipeline "
     "unchanged; the pages orchestrate and render, they never recompute. Reports "
     "and charts are generated in memory for download rather than written to a "
-    "shared file, so nothing one visitor does can affect another.")
+    "shared file, so nothing one visitor does can affect another. Every reply "
+    "kind the model can give is tested on both call paths with a fake client, "
+    "and no test reaches the network. CI runs the suite on Python 3.13 and "
+    "3.14 on every push.")
 
 st.markdown("**Built for a public, keyless demo.**")
 st.write(
