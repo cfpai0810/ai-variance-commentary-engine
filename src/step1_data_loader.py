@@ -273,8 +273,9 @@ def calculate_variances(df, flags):
     Add variance columns to the DataFrame for every valid row.
 
     CRITICAL DESIGN RULE: Python produces every reported figure; the
-    model writes the wording around it; this version does not check the
-    numbers in that wording, so read the table for figures.
+    model writes the wording around it; the figure check (src/figures.py)
+    reads the numbers and direction words in that wording against these
+    figures and flags what they do not support.
 
     Three calculations per row:
     - variance_abs:   actual - budget

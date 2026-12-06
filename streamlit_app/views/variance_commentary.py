@@ -40,9 +40,10 @@ from streamlit_app.lib.errors import friendly_message
 from streamlit_app.lib.policy import build_policy_from_ui, policy_note
 from streamlit_app.lib.example_variance import load_example
 from streamlit_app.lib.cost import estimate_cost, format_cost
+from streamlit_app.lib.figure_box import figure_box_html
 
 from config import (
-    SAMPLE_DATA, DEFAULT_ENTITY, DEFAULT_PERIOD,
+    SAMPLE_DATA, DEFAULT_ENTITY, DEFAULT_PERIOD, EFFORT,
     VARIANCE_THRESHOLDS, LARGE_VARIANCE_THRESHOLD,
 )
 from src.step1_data_loader import (
@@ -52,8 +53,9 @@ from src.step1_data_loader import (
 from src.step2_ai_engine import build_prompt, call_claude
 from src.step3_output_writer import (          # reuse tested helpers, never recompute
     _normalise_dashes, get_status, compute_requires_review,
-    hash_input, build_pdf_bytes, parse_sections, extract_label,
+    hash_input, build_pdf_bytes, parse_sections, extract_label, run_input_files,
 )
+from src import figures, lineage
 from src.trend_chart import build_trend_chart   # shared 12-month trend builder
 from src.signoff import (
     FINAL, SCOPE_NOTE, STALE_CAPTION, WORD_HELP, WORD_LABEL,
@@ -84,8 +86,14 @@ def _load_full():
 
 @st.cache_data(show_spinner=False)
 def _example():
-    """The keyless worked example (deterministic; no API). Cached per session."""
-    return load_example()
+    """The keyless worked example (deterministic; no API). Cached per session.
+    Step 9: with the figure check's flags on its commentary and the input
+    file's SHA-256, as a live run has them."""
+    example = load_example()
+    example["figure_flags"] = figures.check(
+        example["commentary"], figures.example_figures(example))
+    example["input_files"] = run_input_files()
+    return example
 
 
 try:
@@ -361,7 +369,10 @@ def _render_result(res, key_prefix, download=True):
     st.markdown("#### Commentary")
     st.markdown(_commentary_html(res["commentary"], res["df"]),
                 unsafe_allow_html=True)
-    st.caption(format_cost(res["input_tokens"], res["output_tokens"]))
+    # The figure check's flags, under the model's text (Step 9b)
+    st.markdown(figure_box_html(res["figure_flags"]), unsafe_allow_html=True)
+    st.caption(format_cost(res["input_tokens"], res["output_tokens"],
+                           model=res["model"]))
 
     # 4. PDF download (the worked example's; the live one is in Sign-off)
     if download:
@@ -378,7 +389,8 @@ def _pdf_download(res, label, key, status_line=None):
             res["input_tokens"], res["output_tokens"],
             res["period"], res["entity"], res["generated_at"],
             policy_note_text=policy_note(res["policy"]),
-            df_12mo=full_df, status_line=status_line)
+            df_12mo=full_df, status_line=status_line, model=res["model"],
+            figure_flags=res["figure_flags"], input_files=res["input_files"])
         st.download_button(
             label, data=pdf_bytes,
             file_name="variance_commentary_{}.pdf".format(
@@ -421,10 +433,19 @@ def _stale(res, period, policy):
     return period != res["period"] or policy != res["policy"]
 
 
-def _sign_off(run, flags):
+def _links(res):
+    """What the sign-off record links (Step 9): every figure check flag the
+    reviewer saw, as acknowledged_flags; the run's input files; and the
+    SHA-256 of the exact commentary signed."""
+    return lineage.signoff_links(
+        flags=figures.flag_records(res["figure_flags"]),
+        input_files_used=res["input_files"], signed_text=res["commentary"])
+
+
+def _sign_off(run, flags, links):
     """The Sign off button (on_click, as in Project 6). The rule decides; the
     page keeps the sign-off and adds it to this run's session audit row, with
-    the flags shown at sign-off."""
+    the flags shown at sign-off and the links (_links)."""
     signed, refusal = sign_off(
         st.session_state.get(_REVIEWER_KEY), st.session_state.get(_SIGN_KEY),
         already_signed=_SIGNED_KEY in st.session_state)
@@ -435,7 +456,17 @@ def _sign_off(run, flags):
     for record in st.session_state.vc_audit:
         if (record["generated_at"], record["input_hash"]) == run:
             record.update(signed.record(flags))
+            record.update(links)
             break
+
+
+# What signing means, under the heading (Step 9b: signing acknowledges the
+# figure check's flags, listed in the box)
+SIGNING_MEANS = (
+    "Signing says you have read the result against the figures above. The "
+    "figures come from Python. The figure check flags numbers and direction "
+    "words in the model's wording that the figures do not support; it never "
+    "blocks, and signing acknowledges every flag listed below.")
 
 
 def _render_signoff(res, stale):
@@ -454,10 +485,7 @@ def _render_signoff(res, stale):
     refusal = st.session_state.pop(_REFUSAL_KEY, None)
 
     st.markdown("#### Sign-off")
-    st.markdown(
-        "Signing says you have read the result against the figures above. The "
-        "figures come from Python. This version does not check the numbers in "
-        "the model's wording.")
+    st.markdown(SIGNING_MEANS)
 
     if signed is not None:
         st.markdown("{}&nbsp; {}".format(
@@ -478,10 +506,12 @@ def _render_signoff(res, stale):
                               for i, flag in enumerate(flags, start=1)))
     else:
         st.markdown("Nothing is outstanding.")
+    # The figure check's flags, each acknowledged by signing (Step 9b)
+    st.markdown(figure_box_html(res["figure_flags"]), unsafe_allow_html=True)
     st.text_input("Reviewer name", key=_REVIEWER_KEY)
     st.text_input(WORD_LABEL, key=_SIGN_KEY, help=WORD_HELP)
     st.button("Sign off", key="vc_signoff", type="primary", on_click=_sign_off,
-              args=((res["generated_at"], res["input_hash"]), flags),
+              args=((res["generated_at"], res["input_hash"]), flags, _links(res)),
               disabled=stale)
     if stale:
         st.caption(STALE_CAPTION)
@@ -563,9 +593,15 @@ with tab_live:
                     scoped = calculate_variances(scoped, flags)
                     system_p, user_p = build_prompt(
                         scoped, flags, period, DEFAULT_ENTITY)
-                    commentary, in_tokens, out_tokens, stop_reason = call_claude(
-                        system_p, user_p, client=client)
-                    commentary = _normalise_dashes(commentary)
+                    input_files = run_input_files()    # raw bytes (Step 9c)
+                    result = call_claude(system_p, user_p, client=client)
+                    commentary = _normalise_dashes(result.text)
+                    in_tokens, out_tokens, stop_reason = (
+                        result.input_tokens, result.output_tokens,
+                        result.stop_reason)
+                    # The figure check on the commentary as shown (Step 9b)
+                    figure_flags = figures.check(commentary, figures.build(
+                        scoped, policy, period=period))
 
                     generated_at = datetime.now(timezone.utc).isoformat()
                     input_hash = hash_input(scoped)     # data lineage; same as CLI
@@ -584,6 +620,9 @@ with tab_live:
                         "output_tokens": out_tokens,
                         "input_hash": input_hash,
                         "generated_at": generated_at,
+                        "model": result.costed_model,
+                        "figure_flags": figure_flags,
+                        "input_files": input_files,
                     }
                     # Session-only audit record. No file is written, and the API
                     # key is never stored here (only hash, flags, tokens, policy).
@@ -598,9 +637,14 @@ with tab_live:
                         "input_tokens": in_tokens,
                         "output_tokens": out_tokens,
                         "stop_reason": stop_reason,
+                        "model": result.costed_model,
+                        "effort": EFFORT,
+                        "input_files": input_files,
+                        **figures.figure_check_record(figure_flags),
                         # Raw tokens above stay authoritative; the estimate can be
                         # recomputed from them if rates change.
-                        "cost": estimate_cost(in_tokens, out_tokens),
+                        "cost": estimate_cost(in_tokens, out_tokens,
+                                              model=result.costed_model),
                     })
                 except Exception as exc:
                     st.session_state.vc_result = None
@@ -643,7 +687,8 @@ with tab_live:
                         status_chip_html("final"), _html.escape(signed.line),
                         len(rec["acknowledged_at_sign_off"])),
                         unsafe_allow_html=True)
-                st.caption(format_cost(rec["input_tokens"], rec["output_tokens"]))
+                st.caption(format_cost(rec["input_tokens"], rec["output_tokens"],
+                                       model=rec["model"]))
                 st.divider()
 
 with tab_example:
@@ -667,7 +712,8 @@ with tab_example:
                     example["input_tokens"], example["output_tokens"],
                     example["stop_reason"]))
             st.caption(
-                format_cost(example["input_tokens"], example["output_tokens"]))
+                format_cost(example["input_tokens"], example["output_tokens"],
+                            model=example["model"]))
         st.caption(
             "Every figure here is computed from the committed March rows; the "
             "commentary is the saved text from that real run. Nothing is "

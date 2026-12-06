@@ -19,13 +19,18 @@ load_dotenv()
 
 from src.step1_data_loader   import load_pnl, filter_to_period, validate_and_flag, calculate_variances
 from src.step2_ai_engine     import build_prompt, call_claude
-from src.step3_output_writer import write_output, write_pdf
+from src.step3_output_writer import (
+    write_output, write_pdf, run_input_files, box_text, _normalise_dashes,
+)
+from src                     import figures
+from src.step1_data_loader   import _resolve_thresholds
 from config                  import SAMPLE_DATA, DEFAULT_PERIOD, DEFAULT_ENTITY, AUDIT_LOG
 
 
 if __name__ == "__main__":
 
-    # Layer 2 - Data
+    # Layer 2 - Data. The input file is hashed by its raw bytes (Step 9c)
+    input_files     = run_input_files()
     full_df         = load_pnl(SAMPLE_DATA)          # full 12 months (kept for the trend)
     df              = filter_to_period(full_df, DEFAULT_PERIOD)   # scope to one period before anything downstream
     df, flags       = validate_and_flag(df)          # thresholds=None -> config per-line policy
@@ -34,12 +39,22 @@ if __name__ == "__main__":
     # Layer 3 - AI Engine
     system_p, user_p = build_prompt(df, flags, DEFAULT_PERIOD, DEFAULT_ENTITY)
     # A missing or rejected key, or any failed call, ends in one [ERROR] line and
-    # exit status 1, not a traceback. The message is joined onto one line.
+    # exit status 1, not a traceback. The message is joined onto one line, and
+    # no model text goes with it (Step 9a).
     try:
-        commentary, tok_in, tok_out, stop_reason = call_claude(system_p, user_p)
+        result = call_claude(system_p, user_p)
     except RuntimeError as exc:
         print("\n[ERROR] {}".format(" ".join(str(exc).split())))
         raise SystemExit(1)
+    commentary = _normalise_dashes(result.text)      # the text as written out
+    tok_in, tok_out, stop_reason = (
+        result.input_tokens, result.output_tokens, result.stop_reason)
+
+    # The figure check on the commentary (Step 9b): it flags and never blocks.
+    # Printed here, and after the commentary in the text file.
+    figure_flags = figures.check(commentary, figures.build(
+        df, _resolve_thresholds(None), period=DEFAULT_PERIOD, entity=DEFAULT_ENTITY))
+    print("\n" + box_text(figure_flags))
 
     # Layer 4 - Output
     # COUPLING: validate_and_flag(df) above used the config policy (thresholds=None),
@@ -48,9 +63,13 @@ if __name__ == "__main__":
     # identical dict here, or the recorded policy will not match the flags.
     txt_path = write_output(
         commentary, SAMPLE_DATA, flags, tok_in, tok_out, stop_reason,
-        input_rows=len(df), thresholds=None, df=df
+        input_rows=len(df), thresholds=None, df=df,
+        model=result.costed_model, figure_flags=figure_flags,
+        input_files=input_files,
     )
-    pdf_path = write_pdf(commentary, df, flags, tok_in, tok_out, df_12mo=full_df)
+    pdf_path = write_pdf(commentary, df, flags, tok_in, tok_out, df_12mo=full_df,
+                         model=result.costed_model, figure_flags=figure_flags,
+                         input_files=input_files)
 
     print("\n[DONE] Pipeline complete.")
     print("       Text: {}".format(txt_path))

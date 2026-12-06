@@ -51,9 +51,13 @@ from config import (
     DEFAULT_PERIOD,
     DEFAULT_ENTITY,
     MODEL,
+    EFFORT,
+    SAMPLE_DATA,
     LARGE_VARIANCE_THRESHOLD,
     VARIANCE_THRESHOLDS,
 )
+from src import figures, lineage
+from src.hashing import file_sha256
 
 # ── Page geometry ─────────────────────────────────────────────────────────────
 PAGE_W = A4[0] - 4 * cm
@@ -566,13 +570,64 @@ def hash_input(df):
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def input_paths():
+    """The input file a run reads: the P&L in config.py."""
+    return [SAMPLE_DATA]
+
+
+def run_input_files(paths=None):
+    """input_files for a run (Step 9c): each input file's path, as the audit
+    keys it ("data/sample_pnl.csv"), mapped to the SHA-256 of its raw bytes
+    (src/hashing.py, the one hash of an input file). hash_input above is the
+    hash of a text, the period's rows, and keeps its meaning and its value."""
+    return lineage.input_files(paths if paths is not None else input_paths())
+
+
+def box_text(figure_flags):
+    """The figure check's box as text (Step 9b), for the command line and the
+    text file: its title, then one line per flag, or the line that says
+    nothing was flagged."""
+    return "\n".join([figures.BOX_TITLE.upper()] + [
+        "  - " + line for line in figures.box_lines(figure_flags or [])])
+
+
+def _figure_check_section(figure_flags):
+    """The report's figure check section (Step 9b): one line per flag, or the
+    line that says nothing was flagged."""
+    out = [_section_header(figures.BOX_TITLE.upper()), Spacer(1, 0.2 * cm)]
+    for line in figures.box_lines(figure_flags or []):
+        out.append(Paragraph(_esc(line), S_BODY))
+        out.append(Spacer(1, 0.1 * cm))
+    out.append(Spacer(1, 0.3 * cm))
+    return out
+
+
+def _input_files_section(input_files):
+    """The report's input files (Step 9c), each with the first 12 characters
+    of its SHA-256; the audit line carries them in full."""
+    out = [_section_header("INPUT FILES"), Spacer(1, 0.2 * cm)]
+    for path, sha in input_files.items():
+        out.append(Paragraph("{}  SHA-256 {}".format(
+            _esc(path), lineage.short(sha)), S_BODY))
+    out.append(Spacer(1, 0.4 * cm))
+    return out
+
+
 # =============================================================================
 # FUNCTION 1: Write commentary text file and audit log
 # =============================================================================
-def write_output(commentary, input_file, flags, tok_in, tok_out, stop_reason, input_rows=0, thresholds=None, df=None):
+def write_output(commentary, input_file, flags, tok_in, tok_out, stop_reason, input_rows=0, thresholds=None, df=None,
+                 *, model=MODEL, figure_flags=None, input_files=None):
     """
     Write commentary to a timestamped text file and append one JSONL
     audit record per run. SHA256 hash of input file proves data lineage.
+
+    Step 9: model is the model that served the run (config's MODEL when not
+    given). figure_flags, when given, are the figure check's flags on the
+    commentary: the text file prints them after the commentary, and the
+    audit keeps them as figure_check with checks_sha256. input_files maps
+    each input file read to the SHA-256 of its raw bytes; when None, the
+    input file given is hashed.
 
     thresholds: optional per-line policy dict {account: fraction, '_default':
     fraction}. Resolved and recorded in the audit so the flagging policy used
@@ -619,21 +674,25 @@ def write_output(commentary, input_file, flags, tok_in, tok_out, stop_reason, in
         period  = DEFAULT_PERIOD,
         entity  = DEFAULT_ENTITY,
         fname   = input_file.name,
-        model   = MODEL,
+        model   = model,
         tok_in  = tok_in,
         tok_out = tok_out,
         nflags  = len(flags),
     )
 
-    output_path.write_text(header + commentary, encoding="utf-8")
+    body = header + commentary
+    if figure_flags is not None:
+        body += "\n\n" + box_text(figure_flags) + "\n"
+    output_path.write_text(body, encoding="utf-8")
 
     # Data lineage: hash the scoped input rows when the caller provides the df
     # (shared with the web via hash_input); otherwise hash the file bytes.
     if df is not None:
         input_hash = hash_input(df)
     else:
-        with open(input_file, "rb") as f:
-            input_hash = "sha256:" + hashlib.sha256(f.read()).hexdigest()
+        input_hash = "sha256:" + file_sha256(input_file)
+    if input_files is None:
+        input_files = run_input_files([input_file])
 
     # Shared pure decision, so the CLI and the web page never diverge on when
     # review is required. The audit still records the boolean below.
@@ -650,7 +709,9 @@ def write_output(commentary, input_file, flags, tok_in, tok_out, stop_reason, in
         "input_hash":      input_hash,
         "output_file":     str(output_path),
         "pdf_file":        None,
-        "model":           MODEL,
+        "model":           model,
+        "effort":          EFFORT,
+        "input_files":     input_files,    # Step 9c: each input file's SHA-256
         "input_tokens":    tok_in,
         "output_tokens":   tok_out,
         "stop_reason":     stop_reason,
@@ -659,6 +720,8 @@ def write_output(commentary, input_file, flags, tok_in, tok_out, stop_reason, in
         "human_reviewed":  False,
         "requires_review": requires_review,
     }
+    if figure_flags is not None:
+        audit_record.update(figures.figure_check_record(figure_flags))
 
     with open(AUDIT_LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(audit_record) + "\n")
@@ -702,7 +765,8 @@ def update_audit_pdf(pdf_path):
 # FUNCTION 2: Build the PDF as bytes (shared), then write it (CLI)
 # =============================================================================
 def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
-                    ts_log, policy_note_text=None, df_12mo=None, status_line=None):
+                    ts_log, policy_note_text=None, df_12mo=None, status_line=None,
+                    *, model=MODEL, figure_flags=None, input_files=None):
     """Build the A4 PDF and return it as bytes. One layout, two sinks: the CLI
     write_pdf writes these bytes to disk; the web serves them from a download
     button. No file is written here.
@@ -713,7 +777,12 @@ def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
     screen. status_line, when given, is the live web result's sign-off status
     (pdf_status_line in src/signoff.py: DRAFT, or FINAL with the reviewer's name
     and time), printed under the cover. The CLI and the worked example pass none,
-    so their PDFs print as they always have."""
+    so their PDFs print as they always have.
+
+    Step 9: model is the model that served the run (or wrote the worked
+    example), printed in the footer. figure_flags, when given, add the figure
+    check's section after DATA FLAGS; input_files, when given, add each input
+    file with the first 12 characters of its SHA-256."""
     commentary = _normalise_dashes(commentary)
     sections = parse_sections(commentary)
     story = []
@@ -802,13 +871,19 @@ def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
         story.append(Paragraph(_esc(policy_note_text), S_META))
     story.append(Spacer(1, 0.4 * cm))
 
+    # 5b. The figure check's flags and the input files (Step 9)
+    if figure_flags is not None:
+        story.extend(_figure_check_section(figure_flags))
+    if input_files is not None:
+        story.extend(_input_files_section(input_files))
+
     # 6. Footer
     story.append(HRFlowable(width="100%", thickness=0.5, color=RULE_COLOR))
     story.append(Spacer(1, 0.15 * cm))
     story.append(Paragraph(
         "AI Variance Commentary Engine  ·  {}  ·  {}  ·  "
         "Human review: {}".format(
-            MODEL, _esc(ts_log[:10]),
+            _esc(model), _esc(ts_log[:10]),
             "Required - {} flag(s) raised".format(len(flags)) if flags
             else "Not required"),
         S_META))
@@ -827,10 +902,12 @@ def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
 # =============================================================================
 # FUNCTION 3: Write the PDF to a file (CLI: build bytes -> write)
 # =============================================================================
-def write_pdf(commentary, df, flags, tok_in, tok_out, df_12mo=None):
+def write_pdf(commentary, df, flags, tok_in, tok_out, df_12mo=None, *,
+              model=MODEL, figure_flags=None, input_files=None):
     """Format the commentary into a professional A4 PDF file. Builds the bytes
     with build_pdf_bytes (shared with the web) and writes them to a timestamped
-    path. Returns pdf_path."""
+    path. Returns pdf_path. model, figure_flags and input_files go to
+    build_pdf_bytes (Step 9)."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     now     = datetime.now(timezone.utc)
     ts_file = now.strftime("%Y-%m-%d_%H-%M-%S")
@@ -841,7 +918,8 @@ def write_pdf(commentary, df, flags, tok_in, tok_out, df_12mo=None):
     pdf_bytes = build_pdf_bytes(
         commentary, df, flags, tok_in, tok_out,
         DEFAULT_PERIOD, DEFAULT_ENTITY, ts_log, policy_note_text=None,
-        df_12mo=df_12mo)
+        df_12mo=df_12mo, model=model, figure_flags=figure_flags,
+        input_files=input_files)
     pdf_path.write_bytes(pdf_bytes)
 
     update_audit_pdf(pdf_path)
