@@ -8,11 +8,12 @@ src/model_call.py, the one function that makes the app's model calls.
 
 For the call it writes one JSON line to --out: the model asked for and the
 model served, the stop reason, the effort, the input and output tokens, the
-failure code if any, the figure check's flags on the commentary, and the
-input files' SHA-256. It writes no key, no request id and no model text
-beyond what the app itself shows (a flag quotes the words it flags, as the
-app's box does). It writes nothing else, anywhere: no report, no CSV and no
-audit line.
+failure code if any, the figure check's flags on the commentary, the input
+files' SHA-256, the text (exactly the commentary the app would show, or null
+for a failure) and the seconds the call took, to one decimal place (Step 9g).
+It writes no key, no request id and no model text beyond what the app itself
+shows. It writes nothing else, anywhere: no report, no CSV and no audit
+line.
 
 Before anything is sent it checks that the clone is on branch step9, at
 the head given, with no change to a tracked file; and that --out is outside
@@ -29,6 +30,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,7 +87,9 @@ def build_client():
     return anthropic.Anthropic(api_key=key, base_url=API_URL, max_retries=0)
 
 
-def _line(call, result, flags, input_files) -> dict:
+def _line(call, result, flags, input_files, text, seconds) -> dict:
+    """One call's line: text is what the app shows for it (None for a
+    failure), seconds the call's elapsed time."""
     from src import figures
     return {
         "app": APP, "call": call,
@@ -95,6 +99,8 @@ def _line(call, result, flags, input_files) -> dict:
         "code": result.code,
         "flags": None if flags is None else figures.flag_records(flags),
         "input_files": input_files,
+        "text": text,
+        "seconds": round(seconds, 1),
     }
 
 
@@ -116,12 +122,15 @@ def run(client, out: Path) -> list[dict]:
     df = calculate_variances(df, flags)
     system_prompt, user_prompt = build_prompt(df, flags, DEFAULT_PERIOD, DEFAULT_ENTITY)
 
+    started = time.monotonic()
     result = call_model(client, system=system_prompt, user=user_prompt)
-    figure_flags = None
+    seconds = time.monotonic() - started
+    figure_flags = text = None
     if result.ok:
-        figure_flags = figures.check(_normalise_dashes(result.text), figures.build(
+        text = _normalise_dashes(result.text)       # the commentary as shown
+        figure_flags = figures.check(text, figures.build(
             df, _resolve_thresholds(None), period=DEFAULT_PERIOD, entity=DEFAULT_ENTITY))
-    line = _line("commentary", result, figure_flags, input_files)
+    line = _line("commentary", result, figure_flags, input_files, text, seconds)
     with open(out, "a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps(line) + "\n")
     return [line]

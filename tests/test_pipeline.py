@@ -603,33 +603,38 @@ class TestPeriodScoping:
 # REVIEW DECISION (shared pure function)
 # =============================================================================
 
+# The short-output rule reads words (Step 9g): a long commentary and a short one
+LONG_TEXT = "word " * 800
+SHORT_TEXT = "word " * 100
+
+
 class TestReviewDecision:
 
     def test_flags_trip_review(self):
         req, reasons = compute_requires_review(
             ["LARGE_VARIANCE: Sales (+13.6% above budget, threshold 10%)"],
-            "end_turn", 800)
+            "end_turn", LONG_TEXT)
         assert req is True
         assert any("flag" in r.lower() for r in reasons)
 
     def test_truncation_trips_review(self):
-        req, reasons = compute_requires_review([], "max_tokens", 800)
+        req, reasons = compute_requires_review([], "max_tokens", LONG_TEXT)
         assert req is True
         assert any("truncated" in r.lower() for r in reasons)
 
     def test_short_output_trips_review(self):
-        req, reasons = compute_requires_review([], "end_turn", 150)
+        req, reasons = compute_requires_review([], "end_turn", SHORT_TEXT)
         assert req is True
         assert any("short" in r.lower() for r in reasons)
 
     def test_clean_case_no_review(self):
-        req, reasons = compute_requires_review([], "end_turn", 800)
+        req, reasons = compute_requires_review([], "end_turn", LONG_TEXT)
         assert req is False
         assert reasons == []
 
     def test_truncated_and_short_does_not_double_count(self):
         # Truncation already explains a short output; the short reason is suppressed.
-        req, reasons = compute_requires_review([], "max_tokens", 150)
+        req, reasons = compute_requires_review([], "max_tokens", SHORT_TEXT)
         assert req is True
         assert any("truncated" in r.lower() for r in reasons)
         assert not any("short" in r.lower() for r in reasons)

@@ -24,6 +24,7 @@ from config import (
     CURRENCY_SYMBOL,
 )
 from src.model_call import call_model, text_of
+from src.step3_output_writer import LOW_WORD_FLOOR, is_short, word_count
 from streamlit_app.lib.cost import estimate_cost
 
 # ── Client seam ───────────────────────────────────────────────────────────────
@@ -238,13 +239,14 @@ def call_claude(system_prompt, user_prompt, client=None):
     result = call_model(client, system=system_prompt, user=user_prompt)
     text_of(result)             # the text, or ModelCallFailed with the code
 
-    # Warn if output token count is suspiciously low - commentary may be incomplete
-    # A full variance commentary for 7 rows should produce at least 200 tokens
-    if result.output_tokens < 200:
+    # Warn if the commentary is suspiciously short - it may be incomplete. The
+    # rule reads the words shown, not the output tokens, which on
+    # the model in config.py include the thinking (Step 9g; the shared rule)
+    if is_short(result.text):
         print(
-            "[WARN] Output token count unusually low ({} tokens). "
-            "The commentary may be incomplete. Review before use.".format(
-                result.output_tokens)
+            "[WARN] The commentary is unusually short ({} words, under {}). "
+            "It may be incomplete. Review before use.".format(
+                word_count(result.text), LOW_WORD_FLOOR)
         )
 
     # Costed at the rates of the model that served the call (config.py)

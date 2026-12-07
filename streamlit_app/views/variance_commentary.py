@@ -327,9 +327,10 @@ def _render_result(res, key_prefix, download=True):
     st.subheader("{} - {}".format(res["period"], res["entity"]))
     st.caption(policy_note(res["policy"]))
 
-    # 1. Review panel (shared decision from step3; no recompute)
+    # 1. Review panel (shared decision from step3; no recompute). The
+    # short-output rule reads the commentary's words (Step 9g)
     required, reasons = compute_requires_review(
-        res["flags"], res["stop_reason"], res["output_tokens"])
+        res["flags"], res["stop_reason"], res["commentary"])
     st.markdown("#### Review status")
     if required:
         st.warning("Human review required before this commentary is used.")
@@ -606,7 +607,7 @@ with tab_live:
                     generated_at = datetime.now(timezone.utc).isoformat()
                     input_hash = hash_input(scoped)     # data lineage; same as CLI
                     review_required, _ = compute_requires_review(
-                        flags, stop_reason, out_tokens)
+                        flags, stop_reason, commentary)
 
                     st.session_state.vc_result = {
                         "period": period,

@@ -302,10 +302,11 @@ a warning block in the terminal whenever any of the following occur:
 
 - **One or more data flags were raised** - the commentary is based on
   incomplete data and must be checked before presenting to the Board
-- **API response was truncated** (`stop_reason = max_tokens`) - the
-  commentary may be cut off mid-sentence
-- **Output token count unusually low** (under 200 tokens) - the model
-  may have produced an incomplete response
+- **The commentary is short** (under 150 words, counted in the text
+  shown) - the model may have produced an incomplete response
+
+A reply cut off at max tokens is never shown: the run stops with the
+`reply_cut_off` line, and no commentary or PDF is written.
 
 When `requires_review` is `true`, the reviewer should:
 
@@ -374,7 +375,7 @@ model that served it, the effort, and the figure check's `figure_check` with
 ## Test suite
 
 <!-- test-count: written by tests/conftest.py after a full, passing run, from generated/test_counts.json; never typed -->
-The suite has **515 tests**, counted by its last full, passing run (`generated/test_counts.json`).
+The suite has **546 tests**, counted by its last full, passing run (`generated/test_counts.json`).
 <!-- /test-count -->
 
 The suite blocks every connection that leaves this machine, including during

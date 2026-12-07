@@ -63,8 +63,9 @@ def _home_page():
         "- **A rule flags.** What needs review is decided by rules in code and "
         "a threshold per line, not by the model's opinion.\n"
         "- **The model describes.** It writes about figures it was given and "
-        "cannot change them. This version does not check the numbers in its "
-        "wording.\n"
+        "cannot change them. A figure check flags any number or direction word "
+        "in its wording that the figures do not support. It never blocks, and "
+        "signing acknowledges every flag.\n"
         "- **The reviewer signs.** Nothing is final until a named reviewer reads "
         "it and signs.")
 

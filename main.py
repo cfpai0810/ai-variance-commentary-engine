@@ -21,6 +21,7 @@ from src.step1_data_loader   import load_pnl, filter_to_period, validate_and_fla
 from src.step2_ai_engine     import build_prompt, call_claude
 from src.step3_output_writer import (
     write_output, write_pdf, run_input_files, box_text, _normalise_dashes,
+    LOW_WORD_FLOOR, is_short, word_count,
 )
 from src                     import figures
 from src.step1_data_loader   import _resolve_thresholds
@@ -76,8 +77,8 @@ if __name__ == "__main__":
     print("       PDF:  {}".format(pdf_path))
 
     # ── Human review check — read back the audit record ───────────────────────
-    # The requires_review flag is set when: flags raised, output truncated,
-    # or output token count suspiciously low.
+    # The requires_review flag is set when: flags raised, or the commentary is
+    # short in words (Step 9g; a reply cut off never gets this far).
     # We read it back from the audit log rather than storing it in memory
     # so the warning reflects the actual persisted record.
     try:
@@ -93,8 +94,9 @@ if __name__ == "__main__":
                     print("    -> {}".format(flag))
             if audit.get("stop_reason") == "max_tokens":
                 print("  Response was truncated - commentary may be incomplete.")
-            if audit.get("output_tokens", 999) < 200:
-                print("  Output token count unusually low - commentary may be incomplete.")
+            if is_short(commentary):
+                print("  The commentary is unusually short ({} words, under {}) - it "
+                      "may be incomplete.".format(word_count(commentary), LOW_WORD_FLOOR))
             print("  Review the commentary before presenting to the CFO or Board.")
             print("!" * 60)
         else:

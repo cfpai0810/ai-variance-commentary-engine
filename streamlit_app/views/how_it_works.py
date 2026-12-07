@@ -59,10 +59,11 @@ st.write(
 # ── Review before you rely on it ──────────────────────────────────────────────
 st.markdown("#### Review before you rely on it")
 st.write(
-    "When any line is flagged, or the commentary is truncated or unusually "
-    "short, the tool marks the run as needing review and says why. A clean month "
-    "says so plainly. The point is that the output declares its own limits rather "
-    "than presenting every run as final.")
+    "When any line is flagged, or the commentary is unusually short (under 150 "
+    "words), the tool marks the run as needing review and says why. A reply cut "
+    "off at the token limit is never shown: the run stops with one plain line. A "
+    "clean month says so plainly. The point is that the output declares its own "
+    "limits rather than presenting every run as final.")
 
 # ── A record for every run ────────────────────────────────────────────────────
 st.markdown("#### A record for every run")

@@ -526,24 +526,41 @@ def _normalise_dashes(text):
     return text.replace("—", "-").replace("–", "-")
 
 
-# Below this many output tokens, a full 7-line commentary is suspiciously
-# short and likely incomplete. Same value the CLI has always used.
-LOW_TOKEN_FLOOR = 200
+# Below this many words, a full 7-line commentary is suspiciously short and
+# likely incomplete (Step 9g). The rule reads the words shown, not the output
+# tokens: on the model in config.py the output tokens include its thinking,
+# so a short commentary written after long thinking would pass a token floor.
+# 150 words is three quarters of the 200-token floor used before.
+LOW_WORD_FLOOR = 150
 
 
-def compute_requires_review(flags, stop_reason, output_tokens,
-                            low_token_floor=LOW_TOKEN_FLOOR):
+def word_count(text):
+    """The words in a text as shown (Step 9g): each run of characters between
+    whitespace that holds at least one letter or digit. A bullet, a rule or a
+    heading's # marks are not words; "EUR", "480,000" and "(+14.3%)" are."""
+    return sum(1 for word in (text or "").split()
+               if any(char.isalnum() for char in word))
+
+
+def is_short(text, floor=LOW_WORD_FLOOR):
+    """The short-output rule, shared by the command line, the page and the
+    record (Step 9g): fewer than floor words shown."""
+    return word_count(text) < floor
+
+
+def compute_requires_review(flags, stop_reason, text,
+                            low_word_floor=LOW_WORD_FLOOR):
     """Return (requires_review: bool, reasons: list[str]).
 
     Pure. No file IO, so both the CLI writer and the web page can share it.
     Trips when any of:
       - data flags were raised
-      - the model output was truncated (stop_reason indicates max_tokens)
-      - the output was suspiciously short (output_tokens < low_token_floor)
+      - the commentary shown is short (is_short: under low_word_floor words)
 
-    The short-output reason is suppressed when the output was truncated, so a
-    truncated-and-short run reads as one clear cause, not two. This preserves
-    the exact boolean the CLI has always recorded.
+    A reply cut off at the token limit never reaches this function: the model
+    call ends it as reply_cut_off and nothing is shown. The max_tokens branch
+    below is kept as it was; when it trips, the short-output reason is
+    suppressed, so a truncated-and-short run reads as one clear cause.
     """
     reasons = []
     if flags:
@@ -551,8 +568,9 @@ def compute_requires_review(flags, stop_reason, output_tokens,
     truncated = (stop_reason == "max_tokens")
     if truncated:
         reasons.append("The commentary was truncated (hit the token limit).")
-    if output_tokens < low_token_floor and not truncated:
-        reasons.append("The commentary was unusually short.")
+    if is_short(text, low_word_floor) and not truncated:
+        reasons.append("The commentary was unusually short: {} words, under {}.".format(
+            word_count(text), low_word_floor))
     return (len(reasons) > 0, reasons)
 
 
@@ -695,9 +713,10 @@ def write_output(commentary, input_file, flags, tok_in, tok_out, stop_reason, in
         input_files = run_input_files([input_file])
 
     # Shared pure decision, so the CLI and the web page never diverge on when
-    # review is required. The audit still records the boolean below.
+    # review is required. The audit still records the boolean below. The
+    # short-output rule reads the commentary's words (Step 9g).
     requires_review, _review_reasons = compute_requires_review(
-        flags, stop_reason, tok_out)
+        flags, stop_reason, commentary)
 
     audit_record = {
         "run_id":          ts_log,
@@ -731,8 +750,8 @@ def write_output(commentary, input_file, flags, tok_in, tok_out, stop_reason, in
     print("     Audit log:  {}".format(AUDIT_LOG))
     print("     Input hash: {}...".format(input_hash[:30]))
     print("     Requires human review: {}".format(requires_review))
-    if requires_review:
-        print("     Reason: {} flag(s) raised".format(len(flags)))
+    for reason in _review_reasons:
+        print("     Reason: {}".format(reason))
 
     return output_path
 
