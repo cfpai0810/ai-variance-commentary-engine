@@ -1566,7 +1566,11 @@ class TestStep5aLook:
         # the one closing caption; no green "loaded" box.
         (explainer,) = at.main.expander
         assert explainer.label == "Using your own API key" and not explainer.proto.expanded
-        assert "about 1.9 US cents" in explainer.markdown[0].value
+        # Step 9h: the cost and time figures are the sentence built from the
+        # measured run
+        from config import LIVE_CHECK
+        from streamlit_app.lib.cost import live_check_sentence
+        assert live_check_sentence(LIVE_CHECK) in explainer.markdown[0].value
         assert [c.value for c in at.main.caption] == [
             "Sample data only: Valencia Operations is a fictional company, with twelve "
             "months of profit and loss data across seven lines. All figures are "

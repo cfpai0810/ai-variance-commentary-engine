@@ -33,6 +33,20 @@ MODEL_RATES_USD_PER_MTOK = {
 # adjust as needed; it is deliberately not fetched live.
 ASSUMED_USD_PER_EUR = 1.08
 
+# The owner's live check (Step 9h): what one run on the sample measured on
+# 7 December 2026 (one call, the March commentary), served by
+# claude-sonnet-5-5 at effort medium, from the live check's results file.
+# The output tokens include the thinking. Every cost or time sentence on a
+# page or in the README is built from it and the rates above
+# (streamlit_app/lib/cost.py); none is typed by hand.
+LIVE_CHECK = {
+    "date": "7 December 2026",
+    "model": "claude-sonnet-5-5",
+    "input_tokens": 1384,
+    "output_tokens": 1396,
+    "seconds": 10.7,
+}
+
 BASE_DIR    = Path(__file__).parent
 DATA_DIR    = BASE_DIR / 'data'
 OUTPUT_DIR  = BASE_DIR / 'output'

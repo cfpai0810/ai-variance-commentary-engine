@@ -2,7 +2,7 @@
 
 A practical demonstration of how AI can be used to transform
 traditional finance workflows - taking a task that typically takes
-4-6 hours and completing it in under 15 seconds, with higher
+4-6 hours and completing it in seconds, with higher
 consistency and a built-in audit trail.
 
 **Live demo:** [ai-variance-commentary-engine.streamlit.app](https://ai-variance-commentary-engine.streamlit.app)
@@ -19,8 +19,11 @@ formatted A4 PDF report with five sections: executive summary,
 variance summary table, line-item narrative, data flag boxes, and
 a consolidated action table.
 
-**Time per run:** Under 15 seconds.
-**API cost per run:** Approximately EUR 0.02.
+**Time and API cost per run:** On the sample, a run on 7 December 2026
+used 1,384 input and 1,396 output tokens (thinking included), about 1.7 US
+cents at claude-sonnet-5-5's rates, and the model took 10.7 seconds. This
+sentence is built from `LIVE_CHECK` in `config.py` and the rates there, and a
+test holds the README to it.
 **Audit trail:** Every run logs input hash, row count, token usage,
 and both output paths to a permanent JSONL audit file.
 
@@ -375,7 +378,7 @@ model that served it, the effort, and the figure check's `figure_check` with
 ## Test suite
 
 <!-- test-count: written by tests/conftest.py after a full, passing run, from generated/test_counts.json; never typed -->
-The suite has **546 tests**, counted by its last full, passing run (`generated/test_counts.json`).
+The suite has **557 tests**, counted by its last full, passing run (`generated/test_counts.json`).
 <!-- /test-count -->
 
 The suite blocks every connection that leaves this machine, including during

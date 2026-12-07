@@ -20,7 +20,8 @@ if str(ROOT) not in sys.path:
 from streamlit_app.lib.theme import header_html, inject_css
 from streamlit_app.lib.key_gate import render_key_gate
 
-from config import SAMPLE_DATA
+from config import LIVE_CHECK, SAMPLE_DATA
+from streamlit_app.lib.cost import live_check_sentence
 
 
 def _home_page():
@@ -85,11 +86,11 @@ def _home_page():
         st.write(
             "The worked example runs with no key. To generate commentary yourself, "
             "you supply your own Anthropic API key, and each run bills your own "
-            "Anthropic account a small amount (a single period costs about 1.9 US "
-            "cents at the configured rates; the tool shows an estimate for every "
-            "run). The key is used only for your session and is not stored. On the "
-            "web the data stays sample-only; to work on your own figures, run the "
-            "project locally from GitHub.")
+            "Anthropic account a small amount; the tool shows an estimate for every "
+            "run. " + live_check_sentence(LIVE_CHECK) + " The key is used only for "
+            "your session and is not stored. On the web the data stays "
+            "sample-only; to work on your own figures, run the project locally "
+            "from GitHub.")
 
     st.divider()
     st.caption("Sample data only: Valencia Operations is a fictional company, "

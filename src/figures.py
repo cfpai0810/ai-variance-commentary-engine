@@ -28,7 +28,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pandas as pd
@@ -71,6 +71,28 @@ def _dec(value, places) -> Decimal:
     return Decimal(str(round(float(value), places)))
 
 
+# A money figure as the prompt writes it (Step 9h). The prompt gives each
+# amount with Python's own formatting ("{:,.0f}" and "{:+,.0f}" in
+# src/step2_ai_engine.py), which rounds half to even; the check rounds a
+# figure half up at the precision written. The two differ only at an exact
+# half (1,234.50 is written "1,234"), so there a money figure is also
+# registered at the value the prompt shows. The check itself is unchanged.
+PROMPT_MONEY_FORMAT = ".0f"
+
+
+def _values(value, unit, places):
+    """The values a figure is registered at: its own, to places; for money,
+    also the value the prompt writes it at, where the check's own rounding of
+    the first would not give that value."""
+    own = _dec(value, places)
+    if unit != MONEY:
+        return (own,)
+    shown = Decimal(format(float(value), PROMPT_MONEY_FORMAT))
+    if own.quantize(shown, rounding=ROUND_HALF_UP) == shown:
+        return (own,)
+    return (own, shown)
+
+
 def _is_revenue_line(account) -> bool:
     """More than budget is good on an income line, bad on every other line
     (step1's rule, the one the flags and the status dot use)."""
@@ -98,10 +120,11 @@ class _Builder:
         if value is None or pd.isna(value):
             return
         for name in names:
-            figure = Figure(name, _dec(value, places), unit, **kwargs)
-            if figure not in self._seen:
-                self._seen.add(figure)
-                self.figures.append(figure)
+            for number in _values(value, unit, places):
+                figure = Figure(name, number, unit, **kwargs)
+                if figure not in self._seen:
+                    self._seen.add(figure)
+                    self.figures.append(figure)
 
     def variance(self, names, value, base, against, higher_is_better):
         """A variance against a comparator: the amount, and the percentage of
