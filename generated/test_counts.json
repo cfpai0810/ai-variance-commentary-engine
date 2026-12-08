@@ -1,6 +1,6 @@
 {
   "written_by": "tests/conftest.py, after a full, passing run of the whole suite",
-  "total": 557,
+  "total": 578,
   "by_file": {
     "tests/test_checks.py": 221,
     "tests/test_counts.py": 15,
@@ -8,9 +8,15 @@
     "tests/test_hashing.py": 3,
     "tests/test_pipeline.py": 179,
     "tests/test_signoff.py": 9,
+    "tests/test_step10.py": 21,
     "tests/test_step9.py": 116
   },
   "by_class": {
+    "Test10aFlaggedRowsVariances": 6,
+    "Test10aTheFigureList": 4,
+    "Test10aTheRule": 2,
+    "Test10cCarriedItems": 5,
+    "Test10dTheLiveCheck": 2,
     "Test9aTheModel": 32,
     "Test9bTheCheck": 9,
     "Test9cHashes": 8,
@@ -27,6 +33,7 @@
     "TestDependencies": 6,
     "TestDeploymentPins": 1,
     "TestDirectionCheck": 20,
+    "TestEverything": 2,
     "TestFaTheSign": 32,
     "TestFavourableVariance": 8,
     "TestFbStrictNames": 13,
