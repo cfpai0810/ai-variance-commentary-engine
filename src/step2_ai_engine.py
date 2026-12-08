@@ -39,6 +39,13 @@ client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY els
 # =============================================================================
 # FUNCTION 1: Build the system prompt and user prompt
 # =============================================================================
+# The rule every system prompt gains (Step 10a), word for word, once
+NO_NEW_ARITHMETIC = (
+    "Use only the figures given. Do not work out any new figure: no totals, "
+    "shares, averages, differences, growth rates or what-ifs of your own. If a "
+    "figure you want is not given, make the point without a number.")
+
+
 def build_prompt(df, flags, period, entity):
     """
     Build the system prompt and user prompt for the Claude API call.
@@ -88,6 +95,7 @@ def build_prompt(df, flags, period, entity):
         "</success_criteria>\n\n"
         "<constraints>\n"
         "- NEVER invent, estimate, or extrapolate any number not present in the data\n"
+        "- " + NO_NEW_ARITHMETIC + "\n"
         "- NEVER round figures differently from how they are provided\n"
         "- If a row is flagged, acknowledge the flag explicitly - do not write "
         "commentary as if the data is complete\n"
@@ -140,7 +148,8 @@ def build_prompt(df, flags, period, entity):
         # Format budget - always present (validated in data_loader)
         budget_str = CURRENCY_SYMBOL + "{:,.0f}".format(row["budget"])
 
-        # Format variance columns - None means row was flagged and skipped
+        # Format variance columns - None means the row was flagged for a zero
+        # or missing figure; a LARGE_VARIANCE row is calculated (Step 10a)
         if pd.notna(row["variance_abs"]) and pd.notna(row["variance_pct"]):
             var_str = CURRENCY_SYMBOL + "{:+,.0f} ({:+.1%})".format(
                 row["variance_abs"], row["variance_pct"]

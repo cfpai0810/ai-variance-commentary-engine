@@ -189,7 +189,7 @@ to show direction at a glance:
 | Revenue line, actual below budget | Red dot | Revenue shortfall |
 | Cost line, actual above budget | Red dot | Overspend against plan |
 | Cost line, actual below budget | Green dot | Underspend - saving |
-| Any flagged row | Amber triangle | Data quality issue - see flags section |
+| A row with a missing or zero figure | Amber triangle | Data quality issue - see flags section |
 
 ---
 

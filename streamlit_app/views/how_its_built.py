@@ -65,8 +65,9 @@ st.markdown("**Anything the data cannot support is flagged, not explained away.*
 st.write(
     "When a line has a missing actual, a zero posting, or a variance beyond its "
     "review threshold, the tool does not ask the model to invent a confident "
-    "story about it. It records the flag, leaves the variance uncomputed, and "
-    'marks the run for review. It is better to say "this needs a human" than to '
+    "story about it. It records the flag, leaves a missing or zero line's "
+    "variance uncomputed, and marks the run for review. It is better to say "
+    '"this needs a human" than to '
     "narrate around a number that is missing or suspect.")
 
 st.markdown("**Every run leaves a record.**")
@@ -116,7 +117,8 @@ st.write(
     "it to the chosen period. The validator checks every line for the five "
     "conditions that raise a flag and applies the per-line review thresholds. The "
     "variance calculator computes actual-versus-budget and year-on-year figures, "
-    "and leaves flagged lines uncomputed on purpose. The output layer writes the "
+    "and leaves a line with a missing or zero figure uncomputed on purpose. The "
+    "output layer writes the "
     "commentary, the PDF, the data-lineage hash, and the audit record.")
 
 st.markdown("**The AI boundary is the important design choice.**")
@@ -191,7 +193,8 @@ st.write(
 
 st.markdown("**Safety properties that are enforced, not hoped for.**")
 st.write(
-    "A flagged line carries no computed variance anywhere: the table, the PDF, "
+    "A line with a missing or zero figure carries no computed variance "
+    "anywhere: the table, the PDF, "
     "and the chart all show it as flagged rather than inventing a number for it. "
     "The commentary is stripped of stray typographic dashes by a normaliser "
     "before it is written, so the output style is guaranteed rather than left to "
@@ -199,8 +202,8 @@ st.write(
     "the flags are always explained by the policy that produced them. And the "
     "worked example is held to the real pipeline by tests: its commentary must "
     "match the captured run verbatim, its flags and its hash must equal what the "
-    "pipeline produces for the same data, and its flagged rows must carry no "
-    "variance. Each of these is covered by a test that fails if the property is "
+    "pipeline produces for the same data, and its rows with a missing or zero "
+    "figure must carry no variance. Each of these is covered by a test that fails if the property is "
     "broken.")
 
 st.markdown("**Tested to a level a finance tool should be.**")

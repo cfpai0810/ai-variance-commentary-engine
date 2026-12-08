@@ -99,9 +99,9 @@ def loaded_pipeline(sample_csv):
 
     Uses the config per-line policy (thresholds=None). Under that policy the
     March sample raises FOUR flags: Revenue now trips the 10% line threshold
-    (+13.6%) alongside IT-zero, Legal-missing, and R&D +122.5%. Because a
-    flagged row is skipped by calculate_variances, Sales/Revenue no longer has
-    a computed variance here - see legacy_pipeline for the favourable-math checks.
+    (+13.6%) alongside IT-zero, Legal-missing, and R&D +122.5%. A
+    LARGE_VARIANCE row is calculated (Step 10a), so Sales/Revenue and
+    Product/R&D have computed variances here; IT and Legal do not.
     """
     df        = load_pnl(sample_csv)
     df, flags = validate_and_flag(df)
@@ -184,15 +184,17 @@ class TestHappyPath:
         _, flags = loaded_pipeline
         assert len(flags) == 4
 
-    def test_three_variances_calculated(self, loaded_pipeline):
-        # Sales/Revenue is now flagged and therefore skipped, so three lines
-        # (Operations, Marketing, HR) retain computed variances.
+    def test_five_variances_calculated(self, loaded_pipeline):
+        # Step 10a: Sales/Revenue and Product/R&D are flagged LARGE_VARIANCE,
+        # which is real data, so their variances are calculated too: five
+        # lines (Sales, Operations, Marketing, HR, Product).
         df, _ = loaded_pipeline
-        assert df["variance_abs"].notna().sum() == 3
+        assert df["variance_abs"].notna().sum() == 5
 
-    def test_four_rows_skipped(self, loaded_pipeline):
+    def test_two_rows_skipped(self, loaded_pipeline):
+        # The zero actual (Technology) and the missing actual (Admin)
         df, _ = loaded_pipeline
-        assert df["variance_abs"].isna().sum() == 4
+        assert df["variance_abs"].isna().sum() == 2
 
     def test_text_file_created(self, sample_csv, loaded_pipeline, tmp_dirs, mock_commentary):
         out_dir, audit_log = tmp_dirs
@@ -443,11 +445,14 @@ class TestLargeVariance:
         prod_flag = next(f for f in flags if "LARGE_VARIANCE" in f and "Product" in f)
         assert "+122.5%" in prod_flag
 
-    def test_product_variance_skipped(self, loaded_pipeline):
-        df, _ = loaded_pipeline
+    def test_product_variance_calculated(self, loaded_pipeline):
+        # Step 10a: a LARGE_VARIANCE row is real data, so its variance is
+        # calculated and its flag stays
+        df, flags = loaded_pipeline
         prod = df[df["department"] == "Product"].iloc[0]
-        assert pd.isna(prod["variance_abs"])
-        assert pd.isna(prod["variance_pct"])
+        assert prod["variance_abs"] == 490000.0
+        assert abs(prod["variance_pct"] - 1.225) < 0.001
+        assert any(f.startswith("LARGE_VARIANCE") and "Product" in f for f in flags)
 
     def test_large_variance_in_audit_record(
             self, sample_csv, loaded_pipeline, tmp_dirs, mock_commentary):
@@ -511,10 +516,11 @@ class TestPerLineThresholds:
         prod_flag = next(f for f in flags if "LARGE_VARIANCE" in f and "Product" in f)
         parsed = prod_flag.split(": ")[1].split(" (")[0].strip()
         assert parsed == "Product"
-        # And the pipeline actually skips the parsed department.
+        # A LARGE_VARIANCE row is calculated (Step 10a): its flag no longer
+        # skips the parsed department, while a zero or missing flag's does.
         df = calculate_variances(df, flags)
         prod = df[df["department"] == "Product"].iloc[0]
-        assert pd.isna(prod["variance_abs"])
+        assert prod["variance_abs"] == 490000.0
 
     def test_flag_string_names_the_threshold(self, sample_csv):
         df = load_pnl(sample_csv)
@@ -762,9 +768,11 @@ class TestKeylessExample:
             (DOCS_DIR / "audit_log_sample.jsonl").read_text(encoding="utf-8"))
         assert ex["input_hash"] == audit["input_hash"]    # same committed run
 
-    def test_flagged_rows_carry_none_variance(self):
+    def test_zero_or_missing_rows_carry_none_variance(self):
+        # Step 10a: the LARGE_VARIANCE rows (Sales, Product) are calculated;
+        # the zero actual (Technology) and the missing actual (Admin) are not
         ex = load_example()
-        flagged = {"Sales", "Technology", "Admin", "Product"}
+        flagged = {"Technology", "Admin"}
         for _, r in ex["df"].iterrows():
             if r["department"] in flagged:
                 assert pd.isna(r["variance_abs"])
@@ -1229,8 +1237,9 @@ class TestFlagDirection:
         assert ("LARGE_VARIANCE: Sales (-55.0% below budget, adverse, threshold 10%)"
                 in user_p)
         assert "over budget" not in user_p
-        # The flag still parses to its department, so the row stays uncomputed.
-        assert pd.isna(july[july["department"] == "Sales"].iloc[0]["variance_abs"])
+        # A LARGE_VARIANCE row is calculated, and its flag stays (Step 10a)
+        sales = july[july["department"] == "Sales"].iloc[0]
+        assert sales["variance_abs"] == sales["actual"] - sales["budget"]
 
 
 class TestPdfText:
@@ -1291,8 +1300,10 @@ class TestPdfText:
             _pdf_operators(pdf))
         # ZapfDingbats prints "s" as the solid triangle and "l" as the dot; "n" is
         # its filled square, which is what the outline triangle used to print.
-        assert glyphs.count("s") == 4            # the four flagged March rows
-        assert glyphs.count("l") == 3            # the three computed rows
+        # Step 10a: the two LARGE_VARIANCE rows are computed, so they carry a
+        # dot; the triangle marks the rows with a missing or zero figure
+        assert glyphs.count("s") == 2            # Technology and Admin
+        assert glyphs.count("l") == 5            # the five computed rows
         assert "n" not in glyphs
 
 
@@ -2047,8 +2058,9 @@ PIPELINE = {
     "label": "The pipeline: a deterministic loader reads the profit-and-loss data and "
              "scopes it to the chosen period; a deterministic validator checks every "
              "line for the five flag conditions and applies the per-line thresholds; "
-             "a deterministic calculator computes the variances and leaves flagged "
-             "lines uncomputed; the model reads the computed figures and writes the "
+             "a deterministic calculator computes the variances and leaves lines "
+             "with a missing or zero figure uncomputed; the model reads the computed "
+             "figures and writes the "
              "commentary; and a deterministic output layer writes the PDF, the data "
              "hash, and the audit record. Only the commentary stage uses the model; "
              "everything numeric is deterministic.",
@@ -2056,7 +2068,7 @@ PIPELINE = {
     "stages": [
         ("Load", "read P&L, scope to month", "deterministic"),
         ("Validate", "five checks, thresholds", "deterministic"),
-        ("Compute", "variances, skip flagged", "deterministic"),
+        ("Compute", "variances, skip missing or zero", "deterministic"),
         ("Commentary", "figures to words", "model, language"),
         ("Output", "PDF, hash, audit record", "deterministic"),
     ],

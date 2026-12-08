@@ -84,6 +84,14 @@ def _load_full():
     return load_pnl(SAMPLE_DATA)
 
 
+# The worked example's fixed note (Step 10a): its commentary was written from
+# a prompt that gave no variance for a flagged row, which the prompt gives
+# now. The model's name comes from the stored record.
+EXAMPLE_NOTE = ("Recorded with {} on its first run, from a prompt that did not "
+                "yet give the variance of a flagged row, so the commentary says "
+                "it was not provided.")
+
+
 @st.cache_data(show_spinner=False)
 def _example():
     """The keyless worked example (deterministic; no API). Cached per session.
@@ -93,6 +101,7 @@ def _example():
     example["figure_flags"] = figures.check(
         example["commentary"], figures.example_figures(example))
     example["input_files"] = run_input_files()
+    example["note"] = EXAMPLE_NOTE.format(example["model"])
     return example
 
 
@@ -134,9 +143,10 @@ def _variance_table_html(df, flags):
     """Render the tested calculate_variances output as an HTML table. Computes
     nothing. The Status column's glyph AND colour come from step3's revenue-aware
     get_status (its reportlab colour re-expressed as CSS), so screen and PDF read
-    from the same status function. Flagged rows have no computed variance, so their
-    variance cells are blank and the amber Status marker (plus an amber row tint)
-    flags the row; the reason is in the Flags raised list above."""
+    from the same status function. A row flagged for a missing or zero figure has
+    no computed variance, so its variance cells are blank and the amber Status
+    marker (plus an amber row tint) flags the row; the reason is in the Flags
+    raised list above. A LARGE_VARIANCE row is calculated (Step 10a)."""
     head = ("Account", "Department", "Actual", "Budget", "Variance",
             "Variance %", "Prior-year %", "Status")
     num_cols = {"Actual", "Budget", "Variance", "Variance %", "Prior-year %"}
@@ -370,6 +380,9 @@ def _render_result(res, key_prefix, download=True):
     st.markdown("#### Commentary")
     st.markdown(_commentary_html(res["commentary"], res["df"]),
                 unsafe_allow_html=True)
+    # The worked example's fixed note, under its commentary (Step 10a)
+    if res.get("note"):
+        st.caption(res["note"])
     # The figure check's flags, under the model's text (Step 9b)
     st.markdown(figure_box_html(res["figure_flags"]), unsafe_allow_html=True)
     st.caption(format_cost(res["input_tokens"], res["output_tokens"],

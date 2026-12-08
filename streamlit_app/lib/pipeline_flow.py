@@ -18,8 +18,9 @@ DATA = Role(DARK_BLUE, LIGHT_BLUE)
 LABEL = ("The pipeline: a deterministic loader reads the profit-and-loss data and "
          "scopes it to the chosen period; a deterministic validator checks every "
          "line for the five flag conditions and applies the per-line thresholds; "
-         "a deterministic calculator computes the variances and leaves flagged "
-         "lines uncomputed; the model reads the computed figures and writes the "
+         "a deterministic calculator computes the variances and leaves lines "
+         "with a missing or zero figure uncomputed; the model reads the computed "
+         "figures and writes the "
          "commentary; and a deterministic output layer writes the PDF, the data "
          "hash, and the audit record. Only the commentary stage uses the model; "
          "everything numeric is deterministic.")
@@ -27,7 +28,7 @@ LABEL = ("The pipeline: a deterministic loader reads the profit-and-loss data an
 STAGES = (
     Stage("Load", "read P&L, scope to month", "deterministic", DATA),
     Stage("Validate", "five checks, thresholds", "deterministic", ENGINE),
-    Stage("Compute", "variances, skip flagged", "deterministic", ENGINE),
+    Stage("Compute", "variances, skip missing or zero", "deterministic", ENGINE),
     Stage("Commentary", "figures to words", "model, language", MODEL),
     Stage("Output", "PDF, hash, audit record", "deterministic", ENGINE),
 )

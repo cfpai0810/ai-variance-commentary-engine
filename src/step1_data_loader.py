@@ -282,7 +282,12 @@ def calculate_variances(df, flags):
     - variance_pct:   (actual - budget) / budget
     - prior_year_pct: (actual - prior_year) / prior_year
 
-    Flagged rows receive None for all variance columns — never a
+    A row flagged LARGE_VARIANCE is real data beyond its review threshold,
+    so its variances are calculated as for any other row, and its flag
+    stays (Step 10a): the prompt, the table and the PDF give them. A row
+    flagged for a zero or missing figure (ZERO_ACTUAL, MISSING_ACTUAL,
+    ZERO_BUDGET, MISSING_BUDGET) receives None for all three columns,
+    because a zero or missing figure has no meaningful variance: never a
     wrong number, never a crash.
 
     Args:
@@ -295,10 +300,11 @@ def calculate_variances(df, flags):
     # Work on a copy — never mutate the DataFrame passed in
     df = df.copy()
 
-    # Build a set of flagged departments for fast lookup
+    # The departments whose flag leaves no meaningful variance: every flag
+    # but LARGE_VARIANCE, whose row is real data and is calculated
     flagged_depts = set()
     for flag in flags:
-        if ': ' in flag:
+        if ': ' in flag and not flag.startswith('LARGE_VARIANCE:'):
             dept_part = flag.split(': ')[1]
             dept_name = dept_part.split(' (')[0].strip()
             flagged_depts.add(dept_name)
@@ -314,7 +320,8 @@ def calculate_variances(df, flags):
         budget     = row['budget']
         prior_year = row['prior_year']
 
-        # Skip flagged rows — variance columns stay as None
+        # Skip a row flagged for a zero or missing figure: its variance
+        # columns stay as None
         if dept in flagged_depts:
             continue
 
