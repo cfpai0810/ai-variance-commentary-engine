@@ -558,17 +558,13 @@ def compute_requires_review(flags, stop_reason, text,
       - the commentary shown is short (is_short: under low_word_floor words)
 
     A reply cut off at the token limit never reaches this function: the model
-    call ends it as reply_cut_off and nothing is shown. The max_tokens branch
-    below is kept as it was; when it trips, the short-output reason is
-    suppressed, so a truncated-and-short run reads as one clear cause.
+    call ends it as reply_cut_off and nothing is shown, so the stop reason is
+    no reason here (Step 10c). stop_reason is kept for the callers.
     """
     reasons = []
     if flags:
         reasons.append("Data flags were raised for this period.")
-    truncated = (stop_reason == "max_tokens")
-    if truncated:
-        reasons.append("The commentary was truncated (hit the token limit).")
-    if is_short(text, low_word_floor) and not truncated:
+    if is_short(text, low_word_floor):
         reasons.append("The commentary was unusually short: {} words, under {}.".format(
             word_count(text), low_word_floor))
     return (len(reasons) > 0, reasons)

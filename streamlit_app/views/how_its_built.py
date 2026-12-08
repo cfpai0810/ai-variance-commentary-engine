@@ -162,7 +162,10 @@ for _limit in (
         'A number binds to the nearest figure name in its clause: the worked '
         'example\'s "EUR 15,000" is Marketing\'s overspend, but its clause '
         'names revenue after it, so it is flagged.',
-        "Offset words need a favourable and an adverse movement."):
+        "Offset words need a favourable and an adverse movement.",
+        "A figure that falls exactly on a half is also accepted as the prompt "
+        "rounds it, so at that half a written value with more places than the "
+        "prompt shows can pass."):
     st.markdown("- " + _limit)
 st.write(
     'The worked example\'s "favourable" is flagged too: HR\'s headcount cost '

@@ -2,7 +2,10 @@
 
 10a  no new arithmetic: the rule in the system prompt; a LARGE_VARIANCE
      row's variance and prior-year comparison, calculated and given in the
-     prompt, the table and the PDF; the worked example's fixed note.
+     prompt, the table and the PDF; the worked example's fixed note;
+10c  Step 9's carried items: no truncated reason, the exact-half
+     sentence, the README's built-from sentence gone and its rates held
+     to config.py.
 
 No test reaches the network or needs a key: a fake client plays the model.
 """
@@ -178,6 +181,59 @@ class Test10aTheFigureList:
     def test_line7_the_stored_example_is_byte_for_byte(self):
         data = (ROOT / "streamlit_app" / "lib" / "example_variance.py").read_bytes()
         assert hashlib.sha256(data).hexdigest() == EXAMPLE_SHA256
+
+
+# =============================================================================
+# 10c: carried items
+# =============================================================================
+
+class Test10cCarriedItems:
+    def test_line12_the_exact_half_sentence(self):
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        assert readme.count(HALF) == 1
+        from streamlit.testing.v1 import AppTest
+        at = AppTest.from_file(str(ROOT / "streamlit_app" / "views" / "how_its_built.py"),
+                               default_timeout=180).run()
+        assert not at.exception
+        assert [m.value for m in at.markdown].count("- " + HALF) == 1
+
+    def test_line14_no_truncated_review_reason(self):
+        from src.step3_output_writer import compute_requires_review
+        for path in ("src/step3_output_writer.py", "main.py",
+                     "streamlit_app/views/variance_commentary.py"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            assert "truncated" not in source.lower(), path
+            assert "Consider raising MAX_TOKENS" not in source
+            assert '== "max_tokens"' not in source
+        assert compute_requires_review([], "max_tokens", "word " * 200) == (False, [])
+
+    def test_line14_a_cut_off_reply_still_ends_with_reply_cut_off(self, cli, capsys):
+        from streamlit_app.lib.errors import model_failure_message
+        outcome = fakes.reply([fakes.thinking_block()], stop_reason="max_tokens")
+        code, stdout, lines, _, texts = cli(outcome, capsys)
+        assert code == 1 and lines == [] and texts == []
+        assert stdout.rstrip().endswith(model_failure_message("reply_cut_off"))
+
+    def test_line15_no_built_from_sentence(self):
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        assert "This sentence is built from" not in readme
+        assert "a test holds the README to it" not in readme
+
+    def test_line15_the_readmes_rates_are_configs(self):
+        import config
+        from tests.test_step9 import _rebuilt
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        rates = config.MODEL_RATES_USD_PER_MTOK
+        rin, rout = rates[config.MODEL]
+        assert ("`{}` at USD {:g} per million input tokens and USD {:g} per million "
+                "output tokens".format(config.MODEL, rin, rout)) in readme
+        from streamlit_app.lib.example_variance import load_example
+        model = load_example()["model"]
+        ein, eout = rates[model]
+        assert ("was written by `{}` and is costed at that model's rates, USD {:g} and "
+                "USD {:g}".format(model, ein, eout)) in readme
+        # The built sentence stays, held to LIVE_CHECK and the rates
+        assert readme.count(_rebuilt(config.LIVE_CHECK)) == 1
 
 
 # =============================================================================

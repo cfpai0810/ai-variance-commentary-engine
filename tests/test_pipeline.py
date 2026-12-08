@@ -623,10 +623,10 @@ class TestReviewDecision:
         assert req is True
         assert any("flag" in r.lower() for r in reasons)
 
-    def test_truncation_trips_review(self):
-        req, reasons = compute_requires_review([], "max_tokens", LONG_TEXT)
-        assert req is True
-        assert any("truncated" in r.lower() for r in reasons)
+    def test_a_max_tokens_stop_is_no_reason(self):
+        # Step 10c: a reply cut off never reaches the decision, so the stop
+        # reason is no reason
+        assert compute_requires_review([], "max_tokens", LONG_TEXT) == (False, [])
 
     def test_short_output_trips_review(self):
         req, reasons = compute_requires_review([], "end_turn", SHORT_TEXT)
@@ -638,12 +638,10 @@ class TestReviewDecision:
         assert req is False
         assert reasons == []
 
-    def test_truncated_and_short_does_not_double_count(self):
-        # Truncation already explains a short output; the short reason is suppressed.
+    def test_a_short_text_reads_as_short_whatever_the_stop_reason(self):
         req, reasons = compute_requires_review([], "max_tokens", SHORT_TEXT)
         assert req is True
-        assert any("truncated" in r.lower() for r in reasons)
-        assert not any("short" in r.lower() for r in reasons)
+        assert len(reasons) == 1 and "short" in reasons[0].lower()
 
 
 # =============================================================================

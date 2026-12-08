@@ -92,8 +92,6 @@ if __name__ == "__main__":
                 print("  {} data flag(s) raised:".format(len(audit["flags_raised"])))
                 for flag in audit["flags_raised"]:
                     print("    -> {}".format(flag))
-            if audit.get("stop_reason") == "max_tokens":
-                print("  Response was truncated - commentary may be incomplete.")
             if is_short(commentary):
                 print("  The commentary is unusually short ({} words, under {}) - it "
                       "may be incomplete.".format(word_count(commentary), LOW_WORD_FLOOR))

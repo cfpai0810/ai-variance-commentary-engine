@@ -21,9 +21,7 @@ a consolidated action table.
 
 **Time and API cost per run:** On the sample, a run on 7 December 2026
 used 1,384 input and 1,396 output tokens (thinking included), about 1.7 US
-cents at claude-sonnet-5-5's rates, and the model took 10.7 seconds. This
-sentence is built from `LIVE_CHECK` in `config.py` and the rates there, and a
-test holds the README to it.
+cents at claude-sonnet-5-5's rates, and the model took 10.7 seconds.
 **Audit trail:** Every run logs input hash, row count, token usage,
 and both output paths to a permanent JSONL audit file.
 
@@ -227,6 +225,9 @@ Its limits, each in one sentence:
   example's "EUR 15,000" is Marketing's overspend, but its clause names
   revenue after it, so it is flagged.
 - Offset words need a favourable and an adverse movement.
+- A figure that falls exactly on a half is also accepted as the prompt rounds
+  it, so at that half a written value with more places than the prompt shows
+  can pass.
 
 The worked example's "favourable" is flagged too: HR's headcount cost is below
 budget, which is favourable, but its clause names the prior year, against
