@@ -19,9 +19,9 @@ formatted A4 PDF report with five sections: executive summary,
 variance summary table, line-item narrative, data flag boxes, and
 a consolidated action table.
 
-**Time and API cost per run:** On the sample, a run on 7 December 2026
-used 1,384 input and 1,396 output tokens (thinking included), about 1.7 US
-cents at claude-sonnet-5-5's rates, and the model took 10.7 seconds.
+**Time and API cost per run:** On the sample, a run on 13 December 2026
+used 1,474 input and 1,321 output tokens (thinking included), about 1.6 US
+cents at claude-sonnet-5-5's rates, and the model took 9.2 seconds.
 **Audit trail:** Every run logs input hash, row count, token usage,
 and both output paths to a permanent JSONL audit file.
 
@@ -379,7 +379,7 @@ model that served it, the effort, and the figure check's `figure_check` with
 ## Test suite
 
 <!-- test-count: written by tests/conftest.py after a full, passing run, from generated/test_counts.json; never typed -->
-The suite has **578 tests**, counted by its last full, passing run (`generated/test_counts.json`).
+The suite has **583 tests**, counted by its last full, passing run (`generated/test_counts.json`).
 <!-- /test-count -->
 
 The suite blocks every connection that leaves this machine, including during

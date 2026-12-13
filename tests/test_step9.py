@@ -933,12 +933,13 @@ class Test9gWords:
 # 9h.1: claims from the measured run, never typed by hand
 # =============================================================================
 
-# The owner's live check, as the verdict's section 2 table gives it
-LIVE_CHECK = {"date": "7 December 2026", "model": "claude-sonnet-5-5",
-              "input_tokens": 1384, "output_tokens": 1396, "seconds": 10.7}
-LIVE_SENTENCE = ("On the sample, a run on 7 December 2026 used 1,384 input and "
-                 "1,396 output tokens (thinking included), about 1.7 US cents at "
-                 "claude-sonnet-5-5's rates, and the model took 10.7 seconds.")
+# The owner's live check, as the verdict's section 2 table gives it: since
+# Step 10e, the Step 10 check of 13 December 2026
+LIVE_CHECK = {"date": "13 December 2026", "model": "claude-sonnet-5-5",
+              "input_tokens": 1474, "output_tokens": 1321, "seconds": 9.2}
+LIVE_SENTENCE = ("On the sample, a run on 13 December 2026 used 1,474 input and "
+                 "1,321 output tokens (thinking included), about 1.6 US cents at "
+                 "claude-sonnet-5-5's rates, and the model took 9.2 seconds.")
 # A cost or time figure: US cents, a sub-unit amount of money, or seconds
 COST_OR_TIME = re.compile(r"US cents|\d\s*cents?\b|(?:EUR|USD|US\$|\$|\u20ac)\s?0\.\d|"
                           r"\d+(?:\.\d+)?\s*seconds?\b", re.IGNORECASE)
@@ -1012,7 +1013,7 @@ class Test9hClaimsFromTheMeasuredRun:
     def test_the_sentence_is_rebuilt_from_live_check_and_the_rates(self):
         import config
         from streamlit_app.lib.cost import live_check_cents, live_check_sentence
-        assert str(live_check_cents(config.LIVE_CHECK)) == "1.7"
+        assert str(live_check_cents(config.LIVE_CHECK)) == "1.6"
         assert live_check_sentence(config.LIVE_CHECK) == _rebuilt(config.LIVE_CHECK)
         assert _rebuilt(config.LIVE_CHECK) == LIVE_SENTENCE
 
