@@ -1765,10 +1765,12 @@ class TestStep5bSignOff:
         at = generated
         live = at.tabs[1]
         result = at.session_state["vc_result"]
-        # After the live result, at the level of its sibling sections (####)
+        # After the live result, at the level of its sibling sections (####);
+        # the Reviewer's note section is Step 11's
         assert [m.value for m in live.markdown if m.value.startswith("#### ")] == [
             "#### Choose a period", "#### Review status", "#### Variance table",
-            "#### 12-month trend", "#### Commentary", "#### Sign-off"]
+            "#### 12-month trend", "#### Commentary", "#### Reviewer's note",
+            "#### Sign-off"]
         section = _signoff_section(at)
         assert section == ["#### Sign-off", _SENTENCE, _DRAFT_CHIP,
                            "Outstanding before you sign:", section[4], _box(at)]

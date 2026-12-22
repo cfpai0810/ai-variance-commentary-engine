@@ -58,6 +58,8 @@ from config import (
 )
 from src import figures, lineage
 from src.hashing import file_sha256
+from src.review_note import NOTE_HEADING
+from src.signoff import pdf_name
 
 # ── Page geometry ─────────────────────────────────────────────────────────────
 PAGE_W = A4[0] - 4 * cm
@@ -93,6 +95,8 @@ S_TBL_NUM = ParagraphStyle("TblNum", fontName="Helvetica", fontSize=9,
                 textColor=BODY_DARK, leading=12, alignment=TA_RIGHT)
 S_STATUS  = ParagraphStyle("Status", fontName="Helvetica-Bold", fontSize=10,
                 textColor=DARK_BLUE, leading=14)
+S_NOTE_LINE = ParagraphStyle("NoteLine", fontName="Helvetica", fontSize=8,
+                textColor=MUTED, leading=13)
 
 # ── Display constants ─────────────────────────────────────────────────────────
 EM = "\u2014"   # — em dash: used for missing/unavailable numeric values
@@ -616,6 +620,16 @@ def _figure_check_section(figure_flags):
     return out
 
 
+def _note_section(note):
+    """The reviewer's note (Step 11): its text, line breaks kept, then who
+    added it and when. Both are the reviewer's words, so they are printed in
+    the standard fonts' characters (pdf_name) and escaped."""
+    text = _esc(pdf_name(note.text)).replace("\n", "<br/>")
+    return [_section_header(_esc(NOTE_HEADING.upper())), Spacer(1, 0.2 * cm),
+            Paragraph(text, S_BODY), Spacer(1, 0.1 * cm),
+            Paragraph(_esc(pdf_name(note.line)), S_NOTE_LINE), Spacer(1, 0.35 * cm)]
+
+
 def _input_files_section(input_files):
     """The report's input files (Step 9c), each with the first 12 characters
     of its SHA-256; the audit line carries them in full."""
@@ -781,7 +795,7 @@ def update_audit_pdf(pdf_path):
 # =============================================================================
 def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
                     ts_log, policy_note_text=None, df_12mo=None, status_line=None,
-                    *, model=MODEL, figure_flags=None, input_files=None):
+                    *, model=MODEL, figure_flags=None, input_files=None, note=None):
     """Build the A4 PDF and return it as bytes. One layout, two sinks: the CLI
     write_pdf writes these bytes to disk; the web serves them from a download
     button. No file is written here.
@@ -797,7 +811,11 @@ def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
     Step 9: model is the model that served the run (or wrote the worked
     example), printed in the footer. figure_flags, when given, add the figure
     check's section after DATA FLAGS; input_files, when given, add each input
-    file with the first 12 characters of its SHA-256."""
+    file with the first 12 characters of its SHA-256.
+
+    Step 11: note, when given, is the reviewer's note on the live web result
+    (src/review_note.py's Note), printed after the commentary, in the DRAFT
+    and the FINAL PDF alike."""
     commentary = _normalise_dashes(commentary)
     sections = parse_sections(commentary)
     story = []
@@ -874,6 +892,10 @@ def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
                 story.append(Spacer(1, 0.1 * cm))
                 story.append(_line_item(label, body))
     story.append(Spacer(1, 0.35 * cm))
+
+    # 4b. The reviewer's note (the live web result only, Step 11)
+    if note is not None:
+        story.extend(_note_section(note))
 
     # 5. Data Flags
     story.append(_section_header("DATA FLAGS"))
