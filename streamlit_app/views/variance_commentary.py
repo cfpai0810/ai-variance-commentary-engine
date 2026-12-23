@@ -15,11 +15,18 @@
 # live result then ends with the Reviewer's note section (src/review_note.py,
 # Step 11) and the Sign-off section (the rule in src/signoff.py, after Project
 # 6), which carries its DRAFT or FINAL PDF.
+#
+# Step 11, the redraft: under the note, "Redraft with this note" asks the
+# model once for a new draft of the commentary the reviewer would sign now
+# (lib/redraft.py). The redraft shows with its changes and its own box; the
+# reviewer uses it or keeps the current text before signing. Every draft of
+# the result, the first included, is kept on its session audit row.
 # =============================================================================
 
 import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -37,15 +44,16 @@ from streamlit_app.lib.theme import (
     AMBER, AMBER_BG, FLAG_RED, MUTED, BODY_DARK,
 )
 from streamlit_app.lib.key_gate import render_key_gate
-from streamlit_app.lib.errors import friendly_message
+from streamlit_app.lib.errors import friendly_message, model_failure_message
 from streamlit_app.lib.policy import build_policy_from_ui, policy_note
 from streamlit_app.lib.example_variance import load_example
 from streamlit_app.lib.cost import estimate_cost, format_cost
 from streamlit_app.lib.figure_box import figure_box_html
 from streamlit_app.lib.note_box import note_html
+from streamlit_app.lib import redraft
 
 from config import (
-    SAMPLE_DATA, DEFAULT_ENTITY, DEFAULT_PERIOD, EFFORT,
+    SAMPLE_DATA, DEFAULT_ENTITY, DEFAULT_PERIOD, EFFORT, MODEL,
     VARIANCE_THRESHOLDS, LARGE_VARIANCE_THRESHOLD,
 )
 from src.step1_data_loader import (
@@ -64,7 +72,8 @@ from src.signoff import (
     SignOff, pdf_status_line, sign_off,
 )
 from src.review_note import (
-    NOTE_HEADING, NOTE_LIMIT, NOTE_MEANS, NOTE_SIGNED_REFUSAL, add_note,
+    CHOOSE_FIRST, NOTE_HEADING, NOTE_LIMIT, NOTE_MEANS, NOTE_SIGNED_REFUSAL,
+    add_note, diff_html,
 )
 from matplotlib import pyplot as plt
 
@@ -398,11 +407,11 @@ def _render_result(res, key_prefix, download=True):
         _pdf_download(res, "Download PDF", "vc_pdf_" + key_prefix)
 
 
-def _pdf_download(res, label, key, status_line=None, note=None):
+def _pdf_download(res, label, key, status_line=None, note=None, earlier=None):
     """The PDF download for one result, built from it (no fresh API call, no
     file written). status_line is the live result's sign-off status, printed
-    near the top, and note its reviewer's note (Step 11); the worked example
-    passes neither and prints as it always has."""
+    near the top, note its reviewer's note and earlier its drafts not signed
+    (Step 11); the worked example passes none and prints as it always has."""
     try:
         pdf_bytes = build_pdf_bytes(
             res["commentary"], res["df"], res["flags"],
@@ -411,7 +420,7 @@ def _pdf_download(res, label, key, status_line=None, note=None):
             policy_note_text=policy_note(res["policy"]),
             df_12mo=full_df, status_line=status_line, model=res["model"],
             figure_flags=res["figure_flags"], input_files=res["input_files"],
-            note=note)
+            note=note, earlier=earlier)
         st.download_button(
             label, data=pdf_bytes,
             file_name="variance_commentary_{}.pdf".format(
@@ -437,6 +446,11 @@ _REFUSAL_KEY = "vc_signoff_refusal"     # the last refusal, shown once
 _NOTE_KEY = "vc_note"                   # the Note that stands for it
 _NOTE_TEXT_KEY = "vc_note_text"         # the note being written
 _NOTE_REFUSAL_KEY = "vc_note_refusal"   # the last refusal, shown once
+# Its drafts (Step 11): every draft of the result, the first included, as
+# lib/redraft.py builds them
+_DRAFTS_KEY = "vc_drafts"
+_REDRAFT_FAILED_KEY = "vc_redraft_failed"    # the last redraft's failure code, shown once
+_REDRAFT_REFUSED_KEY = "vc_redraft_refused"  # why a press was refused, shown once
 
 
 def _fingerprint(res):
@@ -461,9 +475,10 @@ def _stale(res, period, policy):
 
 def _links(res, note):
     """What the sign-off record links (Steps 9 and 11): every figure check
-    flag the reviewer saw, as acknowledged_flags; the run's input files; the
-    SHA-256 of the exact commentary signed; and the SHA-256 of the note that
-    stands, or None."""
+    flag the reviewer saw, as acknowledged_flags (with the attribution flag
+    of a redraft used); the run's input files; the SHA-256 of the exact
+    commentary signed; and the SHA-256 of the note that stands, or None.
+    res is the result as shown (_shown)."""
     return lineage.signoff_links(
         flags=figures.flag_records(res["figure_flags"]),
         input_files_used=res["input_files"], signed_text=res["commentary"],
@@ -479,9 +494,11 @@ def _audit_row(run):
 
 
 def _draft_for(res):
-    """A new result is a new DRAFT with no note (Steps 6 and 11). The name
-    stays filled in; SIGN and the note are written again. Run before the
-    note and sign-off boxes are drawn, so they can be set."""
+    """A new result is a new DRAFT with no note and one draft, the run's
+    (Steps 6 and 11). The name stays filled in; SIGN and the note are
+    written again. Run before the result is drawn, so the boxes can be set.
+    The fingerprint is the run's first draft: using a redraft does not make
+    a new result."""
     fingerprint = _fingerprint(res)
     if st.session_state.get(_SIGNOFF_FOR_KEY) != fingerprint:
         signed = st.session_state.pop(_SIGNED_KEY, None)
@@ -490,7 +507,82 @@ def _draft_for(res):
         st.session_state[_SIGN_KEY] = ""
         st.session_state.pop(_NOTE_KEY, None)
         st.session_state[_NOTE_TEXT_KEY] = ""
+        st.session_state[_DRAFTS_KEY] = [redraft.first_draft(
+            res["commentary"], figures.flag_records(res["figure_flags"]),
+            system=res["system_prompt"], user=res["user_prompt"],
+            model_asked=MODEL, model_served=res["model"],
+            input_tokens=res["input_tokens"], output_tokens=res["output_tokens"],
+            seconds=res.get("seconds"))]
         st.session_state[_SIGNOFF_FOR_KEY] = fingerprint
+
+
+def _shown(res):
+    """The live result as shown, printed and signed: with the current
+    draft's commentary and flags (the first draft's, until a redraft is
+    used)."""
+    entry = redraft.current(st.session_state[_DRAFTS_KEY])
+    return dict(res, commentary=entry["text"], figure_flags=redraft.flags_of(entry))
+
+
+def _keep_drafts(run):
+    """The result's drafts on its session audit row, as they stand."""
+    record = _audit_row(run)
+    if record is not None:
+        record["drafts"] = redraft.records(st.session_state[_DRAFTS_KEY])
+
+
+def _redraft(res, note, client):
+    """One redraft of the current commentary with the note (Step 11),
+    never retried: checked with the run's own figures, as the first draft
+    was. The text, the flags and what is signed do not change until the
+    reviewer uses it. A failure is kept with its code, and counts toward
+    MAX_REDRAFTS. Returns the failure code, or None."""
+    drafts = st.session_state[_DRAFTS_KEY]
+    parent = redraft.current(drafts)["text"]
+    system, user, result, seconds = redraft.ask(
+        client, res["system_prompt"], res["user_prompt"], parent, note)
+    if result.ok:
+        text = _normalise_dashes(result.text)
+        flags = figures.check(text, figures.build(res["df"], res["policy"],
+                                                  period=res["period"]))
+        entry = redraft.redraft_entry(
+            drafts, parent_text=parent, note=note, system=system, user=user,
+            result=result, seconds=seconds, text=text,
+            figure_check=figures.flag_records(flags))
+    else:
+        entry = redraft.redraft_entry(
+            drafts, parent_text=parent, note=note, system=system, user=user,
+            result=result, seconds=seconds)
+    drafts.append(entry)
+    _keep_drafts((res["generated_at"], res["input_hash"]))
+    return None if result.ok else result.code
+
+
+def _press_redraft(res, stale, client):
+    """Redraft with this note (on_click). It runs before the page is drawn,
+    as Sign off does, so the boxes below it keep what was typed in them. The
+    rule decides first: a press on a refused button is refused, and nothing
+    is sent. Then one call, never retried."""
+    drafts = st.session_state[_DRAFTS_KEY]
+    note = st.session_state.get(_NOTE_KEY)
+    why = redraft.refusal(signed=_SIGNED_KEY in st.session_state, note=note,
+                          drafts=drafts, stale=stale)
+    if why is None and redraft.waiting(drafts) is not None:
+        why = CHOOSE_FIRST
+    if why is None and client is None:
+        why = NO_KEY_FOR_REDRAFT
+    if why is not None:
+        st.session_state[_REDRAFT_REFUSED_KEY] = why
+        return
+    with st.spinner("Asking the model for a redraft..."):
+        st.session_state[_REDRAFT_FAILED_KEY] = _redraft(res, note, client)
+
+
+def _choose(run, n, use):
+    """Use the redraft, or Keep the current text (on_click). The choice is
+    never undone; a further redraft can be asked for, up to the limit."""
+    redraft.choose(st.session_state[_DRAFTS_KEY], n, use)
+    _keep_drafts(run)
 
 
 def _add_note(run):
@@ -518,8 +610,12 @@ def _add_note(run):
 def _sign_off(run, flags, res):
     """The Sign off button (on_click, as in Project 6). The rule decides; the
     page keeps the sign-off and adds it to this run's session audit row, with
-    the flags shown at sign-off, the links (_links) and the note that stands
-    (Step 11)."""
+    the flags shown at sign-off, the links (_links), the note that stands,
+    the drafts and the draft signed (Step 11). A redraft waiting for the
+    reviewer's choice is chosen first."""
+    if redraft.waiting(st.session_state[_DRAFTS_KEY]) is not None:
+        st.session_state[_REFUSAL_KEY] = CHOOSE_FIRST
+        return
     signed, refusal = sign_off(
         st.session_state.get(_REVIEWER_KEY), st.session_state.get(_SIGN_KEY),
         already_signed=_SIGNED_KEY in st.session_state)
@@ -528,12 +624,15 @@ def _sign_off(run, flags, res):
         return
     st.session_state[_SIGNED_KEY] = signed
     note = st.session_state.get(_NOTE_KEY)
+    drafts = st.session_state[_DRAFTS_KEY]
     record = _audit_row(run)
     if record is not None:
         record.update(signed.record(flags))
-        record.update(_links(res, note))
+        record.update(_links(_shown(res), note))
         record["reviewer_note"] = None if note is None else note.record()
         record.setdefault("notes_replaced", [])
+        record["drafts"] = redraft.records(drafts)
+        record["signed_draft"] = redraft.current(drafts)["n"]
 
 
 # What signing means, under the heading (Step 9b: signing acknowledges the
@@ -545,15 +644,20 @@ SIGNING_MEANS = (
     "blocks, and signing acknowledges every flag listed below.")
 
 
-def _render_note(res):
+def _render_note(res, stale=False, client=None):
     """The Reviewer's note section for the live result (Step 11), between the
     commentary with its box and the Sign-off section: what a note is, the
-    note that stands, then the box to write one and Add note. The name is the
-    Sign-off section's. After sign-off the note is read only."""
+    note that stands, then the box to write one, Add note, and Redraft with
+    this note, with the redraft waiting for the reviewer's choice under it.
+    The name is the Sign-off section's. After sign-off the note is read
+    only."""
     _draft_for(res)
     note = st.session_state.get(_NOTE_KEY)
     signed = _SIGNED_KEY in st.session_state
     refusal = st.session_state.pop(_NOTE_REFUSAL_KEY, None)
+    failed = st.session_state.pop(_REDRAFT_FAILED_KEY, None)
+    refused = st.session_state.pop(_REDRAFT_REFUSED_KEY, None)
+    drafts = st.session_state[_DRAFTS_KEY]
 
     st.markdown("#### " + NOTE_HEADING)
     st.markdown(NOTE_MEANS)
@@ -565,20 +669,68 @@ def _render_note(res):
                           "below. Adding a note again replaces it.")
     st.button("Add note", key="vc_add_note", on_click=_add_note,
               args=((res["generated_at"], res["input_hash"]),), disabled=signed)
+    # The redraft (Step 11): offered while no redraft waits for a choice
+    if redraft.waiting(drafts) is None:
+        why = redraft.refusal(signed=signed, note=note, drafts=drafts, stale=stale)
+        if why is None and client is None:
+            why = NO_KEY_FOR_REDRAFT
+        st.button(redraft.BUTTON, key="vc_redraft", disabled=why is not None,
+                  on_click=_press_redraft, args=(res, stale, client))
+        if why is not None and why != NOTE_SIGNED_REFUSAL:
+            st.caption(why)
     if signed:
         st.caption(NOTE_SIGNED_REFUSAL)
-    if refusal:
-        st.warning(refusal)
+    for line in (refusal, refused):
+        if line:
+            st.warning(line)
+    if failed:
+        st.warning(model_failure_message(failed))
+    _render_waiting(res)
+
+
+# Under Redraft with this note, with no key in the sidebar (Step 11)
+NO_KEY_FOR_REDRAFT = "Paste your API key in the sidebar to ask for a redraft."
+DIFF_CAPTION = ("The changes from the current text: removed words are struck "
+                "through, added words are underlined.")
+
+
+def _render_waiting(res):
+    """The redraft waiting for the reviewer's choice, as Redraft N (its
+    attempt): its text, its changes from the current text, its own box, and
+    Use the redraft or Keep the current text."""
+    drafts = st.session_state[_DRAFTS_KEY]
+    entry = redraft.waiting(drafts)
+    if entry is None:
+        return
+    run = (res["generated_at"], res["input_hash"])
+    st.markdown("#### Redraft {}".format(entry["n"] - 1))
+    st.markdown(_commentary_html(entry["text"], res["df"]), unsafe_allow_html=True)
+    st.caption(DIFF_CAPTION)
+    st.markdown("<div class='sc-redraft-diff'>{}</div>".format(
+        diff_html(redraft.current(drafts)["text"], entry["text"]).replace("$", "&#36;")),
+        unsafe_allow_html=True)
+    st.markdown(figure_box_html(redraft.flags_of(entry)), unsafe_allow_html=True)
+    use, keep = st.columns(2)
+    use.button(redraft.USE, key="vc_use_redraft", type="primary", on_click=_choose,
+               args=(run, entry["n"], True))
+    keep.button(redraft.KEEP, key="vc_keep_text", on_click=_choose,
+                args=(run, entry["n"], False))
 
 
 def _render_signoff(res, stale):
     """The Sign-off section for the live result: DRAFT with the boxes, the
     button and the DRAFT PDF, or FINAL, read only, with the FINAL PDF. Both
-    PDFs carry the note that stands (Step 11)."""
+    PDFs carry the current commentary, the note that stands and the drafts
+    not signed (Step 11). While a redraft waits for the reviewer's choice,
+    Sign off is disabled with CHOOSE_FIRST."""
     _draft_for(res)
     signed = st.session_state.get(_SIGNED_KEY)
     note = st.session_state.get(_NOTE_KEY)
     refusal = st.session_state.pop(_REFUSAL_KEY, None)
+    drafts = st.session_state[_DRAFTS_KEY]
+    waiting = redraft.waiting(drafts) is not None
+    earlier = redraft.earlier(drafts, redraft.current(drafts)["n"])
+    shown = _shown(res)
 
     st.markdown("#### Sign-off")
     st.markdown(SIGNING_MEANS)
@@ -589,8 +741,8 @@ def _render_signoff(res, stale):
             unsafe_allow_html=True)
         if refusal:
             st.warning(refusal)
-        _pdf_download(res, "Download the FINAL PDF", "vc_pdf_live",
-                      pdf_status_line(signed), note)
+        _pdf_download(shown, "Download the FINAL PDF", "vc_pdf_live",
+                      pdf_status_line(signed), note, earlier)
         st.caption(SCOPE_NOTE)
         return
 
@@ -602,20 +754,23 @@ def _render_signoff(res, stale):
                               for i, flag in enumerate(flags, start=1)))
     else:
         st.markdown("Nothing is outstanding.")
-    # The figure check's flags, each acknowledged by signing (Step 9b)
-    st.markdown(figure_box_html(res["figure_flags"]), unsafe_allow_html=True)
+    # The figure check's flags, each acknowledged by signing (Step 9b), on
+    # the current commentary (Step 11)
+    st.markdown(figure_box_html(shown["figure_flags"]), unsafe_allow_html=True)
     st.text_input("Reviewer name", key=_REVIEWER_KEY)
     st.text_input(WORD_LABEL, key=_SIGN_KEY, help=WORD_HELP)
     st.button("Sign off", key="vc_signoff", type="primary", on_click=_sign_off,
               args=((res["generated_at"], res["input_hash"]), flags, res),
-              disabled=stale)
+              disabled=stale or waiting)
     if stale:
         st.caption(STALE_CAPTION)
+    if waiting:
+        st.caption(CHOOSE_FIRST)
     st.caption(SCOPE_NOTE)
     if refusal:
         st.warning(refusal)
-    _pdf_download(res, "Download the DRAFT PDF", "vc_pdf_live",
-                  pdf_status_line(None), note)
+    _pdf_download(shown, "Download the DRAFT PDF", "vc_pdf_live",
+                  pdf_status_line(None), note, earlier)
 
 
 # =============================================================================
@@ -690,7 +845,9 @@ with tab_live:
                     system_p, user_p = build_prompt(
                         scoped, flags, period, DEFAULT_ENTITY)
                     input_files = run_input_files()    # raw bytes (Step 9c)
+                    started = time.monotonic()
                     result = call_claude(system_p, user_p, client=client)
+                    seconds = round(time.monotonic() - started, 1)
                     commentary = _normalise_dashes(result.text)
                     in_tokens, out_tokens, stop_reason = (
                         result.input_tokens, result.output_tokens,
@@ -719,6 +876,11 @@ with tab_live:
                         "model": result.costed_model,
                         "figure_flags": figure_flags,
                         "input_files": input_files,
+                        # The request and its seconds, for the drafts and a
+                        # redraft's request (Step 11)
+                        "system_prompt": system_p,
+                        "user_prompt": user_p,
+                        "seconds": seconds,
                     }
                     # Session-only audit record. No file is written, and the API
                     # key is never stored here (only hash, flags, tokens, policy).
@@ -747,12 +909,15 @@ with tab_live:
                     st.error(friendly_message(exc))
 
     if st.session_state.vc_result:
+        _live = st.session_state.vc_result
+        _live_stale = _stale(_live, period,
+                             build_policy_from_ui(percent_map, default_percent))
+        _draft_for(_live)
         st.divider()
-        _render_result(st.session_state.vc_result, "live", download=False)
-        _render_note(st.session_state.vc_result)
-        _render_signoff(st.session_state.vc_result, _stale(
-            st.session_state.vc_result, period,
-            build_policy_from_ui(percent_map, default_percent)))
+        # The current commentary: the first draft's, until a redraft is used
+        _render_result(_shown(_live), "live", download=False)
+        _render_note(_live, _live_stale, client)
+        _render_signoff(_live, _live_stale)
 
     # ── Session audit (this tab only: your live runs this session) ───────────
     if st.session_state.vc_audit:

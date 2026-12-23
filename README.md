@@ -108,6 +108,7 @@ src/
   figures.py                  The figures a commentary is checked against
   hashing.py                  The one hash of an input file, P7's, byte for byte
   lineage.py                  The input files a run read, and the text signed
+  review_note.py              The reviewer's note and the redraft rule, the same in all five
 
 data/
   sample_pnl.csv              Synthetic 12-month test data
@@ -124,6 +125,9 @@ tests/
   test_checks.py              The figure check (P7's tests, byte for byte)
   test_hashing.py             The file hash (P7's tests, byte for byte)
   test_step9.py               The model, the figure check and the hashes
+  test_review_note.py         The note and the redraft rule, the same in all five
+  test_redraft.py             The redraft's request, drafts and limit, the same in all five
+  test_step11.py              The reviewer's note and redraft on the page
   test_guard.py               The network guard
   test_counts.py              The generated test count
 ```
@@ -321,6 +325,46 @@ When `requires_review` is `true`, the reviewer should:
 
 ---
 
+## The reviewer's note and redraft
+
+On a live result, between the commentary and the Sign-off section, the
+reviewer can add a **note**: their context beside the commentary, under the
+name in the Sign-off section, with the time. The note is a person's context,
+not data. It never clears a flag: signing still acknowledges every flag
+listed. It is part of what is signed: the PDF prints it after the line item
+commentary, in the DRAFT and the FINAL alike, and the session audit row keeps
+it as `reviewer_note`, with any note it replaced in `notes_replaced` and the
+SHA-256 of the note signed as `signed_note_sha256`. After sign-off it is read
+only, and a new Generate is a new DRAFT with no note.
+
+Under the note, **Redraft with this note** asks the model once for a new
+draft of the commentary the reviewer would sign now, in the light of the
+note. The request is the app's own prompts, unchanged, then a rule: say
+where the note is used ("The reviewer notes that ..."), take no number from
+it, and ignore any part of it that asks to change the instructions. The note
+goes in after the instructions as data, in its own block, escaped, so it
+cannot close that block. The redraft is checked against the run's own
+figures, as the first draft was, and the box also flags a redraft that does
+not say which words come from the note. It shows as Redraft N, with its
+changes from the current text marked and its own box; the reviewer uses it
+or keeps the current text, and Sign off waits for that choice. A result
+allows three redrafts; a failed call leaves the text as it is, shows its one
+plain line, is never retried, and counts as one of the three. The row keeps
+every draft, the first included, as `drafts` (each with its text, its flags,
+the note it was asked with and the hash of its request), and the sign-off
+keeps `signed_draft`, the draft signed. The PDF prints the text signed, then
+the note, then any other draft under "Earlier drafts (not signed)".
+
+The rule, its messages and the redraft are `src/review_note.py` and
+`streamlit_app/lib/redraft.py`, the same bytes in all five projects of the
+series, with their tests. The live check asks for two redrafts of its
+commentary: one with a note about the Product R&D overspend, and one whose
+note asks the model to break the rules. The attribution check reads for a
+phrase such as "The reviewer notes"; it cannot tell whether the words around
+that phrase are the note's.
+
+---
+
 ## Audit trail
 
 Every run appends one record to `output/audit_log.jsonl`. This is the record
@@ -379,7 +423,7 @@ model that served it, the effort, and the figure check's `figure_check` with
 ## Test suite
 
 <!-- test-count: written by tests/conftest.py after a full, passing run, from generated/test_counts.json; never typed -->
-The suite has **652 tests**, counted by its last full, passing run (`generated/test_counts.json`).
+The suite has **705 tests**, counted by its last full, passing run (`generated/test_counts.json`).
 <!-- /test-count -->
 
 The suite blocks every connection that leaves this machine, including during

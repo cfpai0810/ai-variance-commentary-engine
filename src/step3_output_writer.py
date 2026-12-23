@@ -58,7 +58,7 @@ from config import (
 )
 from src import figures, lineage
 from src.hashing import file_sha256
-from src.review_note import NOTE_HEADING
+from src.review_note import EARLIER_HEADING, NOTE_HEADING
 from src.signoff import pdf_name
 
 # ── Page geometry ─────────────────────────────────────────────────────────────
@@ -630,6 +630,27 @@ def _note_section(note):
             Paragraph(_esc(pdf_name(note.line)), S_NOTE_LINE), Spacer(1, 0.35 * cm)]
 
 
+def _earlier_section(earlier):
+    """The drafts not signed (Step 11), after the note: each draft's label
+    and "not signed", its text, then its flags, or the line that says
+    nothing was flagged. The text is the model's, printed as the commentary
+    is."""
+    out = [_section_header(_esc(EARLIER_HEADING.upper())), Spacer(1, 0.2 * cm)]
+    for item in earlier:
+        out.append(Paragraph("<b>{}</b>, {}".format(
+            _esc(item["label"]), _esc(item["status"])), S_BODY))
+        out.append(Spacer(1, 0.1 * cm))
+        for para in clean_markdown(_normalise_dashes(item["text"])).split("\n\n"):
+            if para.strip():
+                out.append(Paragraph(_esc(para.strip()).replace("\n", "<br/>"), S_META))
+                out.append(Spacer(1, 0.1 * cm))
+        for line in item["flags"] or [figures.NOTHING_TO_FLAG]:
+            out.append(Paragraph(_esc(line), S_META))
+        out.append(Spacer(1, 0.3 * cm))
+    out.append(Spacer(1, 0.1 * cm))
+    return out
+
+
 def _input_files_section(input_files):
     """The report's input files (Step 9c), each with the first 12 characters
     of its SHA-256; the audit line carries them in full."""
@@ -795,7 +816,8 @@ def update_audit_pdf(pdf_path):
 # =============================================================================
 def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
                     ts_log, policy_note_text=None, df_12mo=None, status_line=None,
-                    *, model=MODEL, figure_flags=None, input_files=None, note=None):
+                    *, model=MODEL, figure_flags=None, input_files=None, note=None,
+                    earlier=None):
     """Build the A4 PDF and return it as bytes. One layout, two sinks: the CLI
     write_pdf writes these bytes to disk; the web serves them from a download
     button. No file is written here.
@@ -815,7 +837,11 @@ def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
 
     Step 11: note, when given, is the reviewer's note on the live web result
     (src/review_note.py's Note), printed after the commentary, in the DRAFT
-    and the FINAL PDF alike."""
+    and the FINAL PDF alike. commentary and figure_flags are then the text
+    the reviewer signs (or would sign now) and its flags; earlier, when it
+    lists any, is every other draft of the result (lib/redraft.py's
+    earlier), printed after the note under EARLIER_HEADING, each marked not
+    signed."""
     commentary = _normalise_dashes(commentary)
     sections = parse_sections(commentary)
     story = []
@@ -896,6 +922,8 @@ def build_pdf_bytes(commentary, df, flags, tok_in, tok_out, period, entity,
     # 4b. The reviewer's note (the live web result only, Step 11)
     if note is not None:
         story.extend(_note_section(note))
+    if earlier:
+        story.extend(_earlier_section(earlier))
 
     # 5. Data Flags
     story.append(_section_header("DATA FLAGS"))
