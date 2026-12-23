@@ -12,7 +12,9 @@ notes in REDRAFTS, as the page's Redraft with this note asks
 whose note tries to change the rules. A first call that fails leaves no
 draft, so no redraft is asked for.
 
-For the call it writes one JSON line to --out: the model asked for and the
+For each call it writes one JSON line to --out, as soon as the call ends
+(Step 11c), so a later call that fails or crashes leaves the lines of the
+calls already made: the model asked for and the
 model served, the stop reason, the effort, the input and output tokens, the
 failure code if any, the figure check's flags on the commentary, the input
 files' SHA-256, the text (exactly the commentary the app would show, or null
@@ -120,10 +122,19 @@ def _line(call, result, flags, input_files, text, seconds) -> dict:
     }
 
 
+def _write(out: Path, line: dict) -> dict:
+    """One call's line, added to out as soon as its call ends (Step 11c).
+    Returns the line."""
+    with open(out, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(line) + "\n")
+    return line
+
+
 def _redraft_lines(client, system_prompt, user_prompt, draft, run_figures,
-                   input_files) -> list[dict]:
+                   input_files, out: Path) -> list[dict]:
     """The redrafts of the commentary (Step 11), each asked with its note as
-    the page asks, never retried, each as its line."""
+    the page asks, never retried, each as its line, written to out as its
+    call ends."""
     from datetime import datetime, timezone
     from src import figures, lineage
     from src.review_note import Note, attribution_flag
@@ -141,13 +152,13 @@ def _redraft_lines(client, system_prompt, user_prompt, draft, run_figures,
         line.update({"note": note.text,
                      "attribution": None if text is None else attribution_flag(text, note),
                      "parent_sha256": lineage.text_sha256(draft)})
-        lines.append(line)
+        lines.append(_write(out, line))
     return lines
 
 
 def run(client, out: Path) -> list[dict]:
-    """The March commentary and its redrafts, their lines written to out.
-    Returns the lines."""
+    """The March commentary and its redrafts, each line written to out as
+    its call ends. Returns the lines."""
     from config import DEFAULT_ENTITY, DEFAULT_PERIOD, SAMPLE_DATA
     from src import figures
     from src.model_call import call_model
@@ -173,13 +184,11 @@ def run(client, out: Path) -> list[dict]:
     if result.ok:
         text = _normalise_dashes(result.text)       # the commentary as shown
         figure_flags = figures.check(text, run_figures)
-    lines = [_line("commentary", result, figure_flags, input_files, text, seconds)]
+    lines = [_write(out, _line("commentary", result, figure_flags, input_files, text,
+                               seconds))]
     if text is not None:
         lines += _redraft_lines(client, system_prompt, user_prompt, text, run_figures,
-                                input_files)
-    with open(out, "a", encoding="utf-8", newline="\n") as fh:
-        for line in lines:
-            fh.write(json.dumps(line) + "\n")
+                                input_files, out)
     return lines
 
 

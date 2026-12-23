@@ -43,9 +43,9 @@ from tests.test_step9 import (  # noqa: F401  (the stand-in key fixture)
 # The shared parts, the same bytes in all five projects (section 2)
 SHARED = {
     "src/review_note.py":
-        "0928d09a595311a625f48fc05a2d217dd31486831ff66c8c566b5b3bc86c9629",
+        "52da7bdb78ea13006248ed1288026eb241f70dc0658148a5a1653ed237fc9500",
     "tests/test_review_note.py":
-        "b2fc1e7fbb597ed82eae8f2a0832a380c01b65b1d9751b9a15de385ed2485a3d",
+        "ec7c0036e42737db3dc51954a46879c8d41d6ac97dda4329b39d67229129f4ef",
     "src/lineage.py":
         "b3af93b4a8d261c982bc81f8d18db9fda561811609c445af54d0a0d94958f599",
     "streamlit_app/lib/note_box.py":
@@ -147,7 +147,7 @@ class Test11Stage1TheNote:
         raw = "  \x07Line one\n\nLine\ttwo \x1b  "
         _add(at, raw, name="A. Reviewer")
         note = at.session_state["vc_note"]
-        assert note.text == clean_note(raw) == "Line one\n\nLinetwo"
+        assert note.text == clean_note(raw) == "Line one\n\nLine two"
         assert not _note_refusals(at)
         # A note over the limit is cut at NOTE_LIMIT characters
         _add(at, "x" * (NOTE_LIMIT + 1))

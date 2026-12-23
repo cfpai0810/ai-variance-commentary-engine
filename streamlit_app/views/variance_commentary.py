@@ -476,7 +476,8 @@ def _stale(res, period, policy):
 def _links(res, note):
     """What the sign-off record links (Steps 9 and 11): every figure check
     flag the reviewer saw, as acknowledged_flags (with the attribution flag
-    of a redraft used); the run's input files; the SHA-256 of the exact
+    of a redraft used, and the earlier-note flag, Step 11c); the run's input
+    files; the SHA-256 of the exact
     commentary signed; and the SHA-256 of the note that stands, or None.
     res is the result as shown (_shown)."""
     return lineage.signoff_links(
@@ -519,9 +520,16 @@ def _draft_for(res):
 def _shown(res):
     """The live result as shown, printed and signed: with the current
     draft's commentary and flags (the first draft's, until a redraft is
-    used)."""
-    entry = redraft.current(st.session_state[_DRAFTS_KEY])
-    return dict(res, commentary=entry["text"], figure_flags=redraft.flags_of(entry))
+    used). Step 11c: the flags add the earlier-note flag when the note the
+    text was redrafted with has been replaced, and the tokens are every
+    call's, each redraft attempt's added to the run's, failures included."""
+    drafts = st.session_state[_DRAFTS_KEY]
+    entry = redraft.current(drafts)
+    more_in, more_out = redraft.redraft_tokens(drafts)
+    return dict(res, commentary=entry["text"],
+                figure_flags=redraft.flags_shown(entry, st.session_state.get(_NOTE_KEY)),
+                input_tokens=res["input_tokens"] + more_in,
+                output_tokens=res["output_tokens"] + more_out)
 
 
 def _keep_drafts(run):
@@ -709,7 +717,9 @@ def _render_waiting(res):
     st.markdown("<div class='sc-redraft-diff'>{}</div>".format(
         diff_html(redraft.current(drafts)["text"], entry["text"]).replace("$", "&#36;")),
         unsafe_allow_html=True)
-    st.markdown(figure_box_html(redraft.flags_of(entry)), unsafe_allow_html=True)
+    # Its own flags, with the earlier-note flag once its note is replaced (Step 11c)
+    note = st.session_state.get(_NOTE_KEY)
+    st.markdown(figure_box_html(redraft.flags_shown(entry, note)), unsafe_allow_html=True)
     use, keep = st.columns(2)
     use.button(redraft.USE, key="vc_use_redraft", type="primary", on_click=_choose,
                args=(run, entry["n"], True))
@@ -929,6 +939,11 @@ with tab_live:
                 "is cleared when the session ends, and your API key is never "
                 "stored here. The CLI keeps the persistent audit log on disk.")
             for rec in st.session_state.vc_audit:
+                # Every call's tokens, the redrafts' added (Step 11c); the
+                # row's own token fields stay the run's
+                more_in, more_out = redraft.redraft_tokens(rec.get("drafts") or [])
+                tokens_in = rec["input_tokens"] + more_in
+                tokens_out = rec["output_tokens"] + more_out
                 st.markdown("**{} - {}**  ({} UTC)".format(
                     rec["period"], rec["entity"],
                     rec["generated_at"][:19].replace("T", " ")))
@@ -940,8 +955,7 @@ with tab_live:
                     "{:,} out  |  Stop: {}".format(
                         len(rec["flags"]),
                         "yes" if rec["requires_review"] else "no",
-                        rec["input_tokens"], rec["output_tokens"],
-                        rec["stop_reason"]))
+                        tokens_in, tokens_out, rec["stop_reason"]))
                 if rec.get("status") == FINAL:      # SignOff.record, kept at sign-off
                     signed = SignOff(rec["signed_off_by"],
                                      datetime.fromisoformat(rec["signed_off_at"]))
@@ -949,8 +963,7 @@ with tab_live:
                         status_chip_html("final"), _html.escape(signed.line),
                         len(rec["acknowledged_at_sign_off"])),
                         unsafe_allow_html=True)
-                st.caption(format_cost(rec["input_tokens"], rec["output_tokens"],
-                                       model=rec["model"]))
+                st.caption(format_cost(tokens_in, tokens_out, model=rec["model"]))
                 st.divider()
 
 with tab_example:
